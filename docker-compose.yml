@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: twiggy-genie-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: twiggy_genie
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-twiggy_dev_password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - twiggy_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy_genie"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  twiggy_pgdata:

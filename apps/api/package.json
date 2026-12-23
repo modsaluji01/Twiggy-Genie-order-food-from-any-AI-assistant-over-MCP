@@ -1,0 +1,29 @@
+{
+  "name": "@twiggy/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test dist/__tests__/*.test.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/cors": "^10.0.2",
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@node-rs/argon2": "^2.0.2",
+    "@twiggy/database": "*",
+    "@twiggy/security": "*",
+    "@twiggy/shared": "*",
+    "fastify": "^5.2.1",
+    "jose": "^6.0.10"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@types/node": "^22.13.4",
+    "tsx": "^4.19.2"
+  }
+}

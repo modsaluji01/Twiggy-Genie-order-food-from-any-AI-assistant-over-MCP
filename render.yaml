@@ -1,0 +1,70 @@
+# Render Blueprint — Twiggy Genie (PostgreSQL + API + Remote HTTPS MCP + Web)
+# Push this repo to GitHub and select "New Blueprint Instance" on Render.
+# Render provisions HTTPS certificates automatically for every web service.
+
+databases:
+  - name: twiggy-genie-db
+    plan: starter
+    databaseName: twiggy_genie
+    user: twiggy
+
+services:
+  - type: web
+    name: twiggy-commerce-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: 4000
+      - key: DATABASE_URL
+        fromDatabase:
+          name: twiggy-genie-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # Set to your deployed web URL (https://twiggy-web.onrender.com)
+      - key: EVAL_TOKEN_ENABLED
+        value: "true" # Guarded by EVAL_TOKEN_SECRET below
+      - key: EVAL_TOKEN_SECRET
+        generateValue: true
+      - key: MCP_SERVER_URL
+        sync: false # Set to https://twiggy-mcp-server.onrender.com/mcp
+      - key: LLM_PROVIDER
+        value: openai
+      - key: LLM_API_KEY
+        sync: false # Enter your provider API key securely in Render Dashboard
+
+  - type: web
+    name: twiggy-mcp-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile.mcp
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MCP_HOST
+        value: 0.0.0.0
+      - key: MCP_PORT
+        value: 4100
+      - key: COMMERCE_API_BASE_URL
+        sync: false # Set to https://twiggy-commerce-api.onrender.com
+      - key: MCP_ALLOWED_ORIGINS
+        sync: false # Set to your deployed web URL and MCP Inspector origin
+
+  - type: web
+    name: twiggy-web
+    runtime: docker
+    dockerfilePath: ./Dockerfile.web
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_BASE_URL
+        sync: false # Set to https://twiggy-commerce-api.onrender.com

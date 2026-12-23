@@ -1,0 +1,38 @@
+# Twiggy Genie — Production Dockerfile for Next.js Web Frontend (@twiggy/web)
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
+ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL}
+
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/security/package.json packages/security/
+COPY packages/database/package.json packages/database/
+COPY apps/api/package.json apps/api/
+COPY apps/mcp-server/package.json apps/mcp-server/
+COPY apps/web/package.json apps/web/
+
+RUN npm ci
+
+COPY packages/shared ./packages/shared
+COPY packages/security ./packages/security
+COPY apps/web ./apps/web
+
+RUN npm run build --workspace @twiggy/shared \
+  && npm run build --workspace @twiggy/security \
+  && npm run build --workspace @twiggy/web
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+USER node
+
+COPY --from=builder --chown=node:node /app/package.json ./
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/packages/shared ./packages/shared
+COPY --from=builder --chown=node:node /app/packages/security ./packages/security
+COPY --from=builder --chown=node:node /app/apps/web ./apps/web
+
+EXPOSE 3000
+CMD ["npx", "--workspace", "@twiggy/web", "next", "start", "-H", "0.0.0.0", "-p", "3000"]

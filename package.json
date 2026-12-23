@@ -1,0 +1,32 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,MCP,WEB -c blue,green,magenta \"npm run dev:api\" \"npm run dev:mcp\" \"npm run dev:web\"",
+    "dev:local": "node scripts/dev-local.mjs",
+    "dev:api": "npm run dev --workspace @twiggy/api",
+    "dev:mcp": "npm run dev --workspace @twiggy/mcp-server",
+    "dev:web": "npm run dev --workspace @twiggy/web",
+    "start:api": "npm run start --workspace @twiggy/api",
+    "start:mcp": "npm run start --workspace @twiggy/mcp-server",
+    "build:packages": "npm run build --workspace @twiggy/shared && npm run build --workspace @twiggy/security && npm run build --workspace @twiggy/database",
+    "build": "npm run build:packages && npm run build --workspace @twiggy/api && npm run build --workspace @twiggy/mcp-server && npm run build --workspace @twiggy/web",
+    "typecheck": "npm run typecheck --workspace @twiggy/shared && npm run typecheck --workspace @twiggy/security && npm run typecheck --workspace @twiggy/database && npm run typecheck --workspace @twiggy/api && npm run typecheck --workspace @twiggy/mcp-server && npm run typecheck --workspace @twiggy/web",
+    "data:check": "npm run build --workspace @twiggy/shared && npm run build --workspace @twiggy/security && node scripts/validate-dataset.mjs",
+    "data:report": "npm run build --workspace @twiggy/shared && npm run build --workspace @twiggy/security && node scripts/validate-dataset.mjs --json",
+    "test": "npm run test --workspace @twiggy/api && npm run test --workspace @twiggy/mcp-server",
+    "eval": "npm run build:packages && npm run build --workspace @twiggy/api && npm run build --workspace @twiggy/mcp-server && node evals/run-eval.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}
