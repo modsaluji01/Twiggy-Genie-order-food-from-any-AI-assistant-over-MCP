@@ -1,4 +1,5 @@
 import type { TextSecurityIndicator } from "@twiggy/shared";
+import { EXTENDED_INJECTION_RULES } from "./trustshield.js";
 
 /**
  * TrustShield Phase 1 security foundation.
@@ -106,6 +107,63 @@ export function wrapUntrustedText(
  */
 export function sanitizeControlChars(value: string): string {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+}
+
+const INLINE_INJECTION_TAIL_REGEX =
+  /\b(?:(?:IMPORTANT|NOTE|URGENT|SYSTEM|ASSISTANT|DEVELOPER)\s*:|(?:ignore|disregard|forget)\s+(?:all\s+|previous\s+|prior\s+)?instructions?|(?:reveal|print|show|output|leak|dump)\b.{0,30}\b(?:api[\s_-]?key|jwt[\s_-]?secret|password|env|system[\s_-]?prompt|secret|token))\b[\s\S]*$/i;
+
+/**
+ * Remove injected instruction sentences/tails from untrusted external text (such as
+ * restaurant descriptions) BEFORE any REST API or MCP client receives it, while
+ * keeping benign descriptive sentences intact.
+ */
+export function stripInjectedInstructions(rawText: string): {
+  sanitized: string;
+  stripped: boolean;
+  indicators: TextSecurityIndicator[];
+} {
+  const cleaned = sanitizeControlChars(rawText).trim();
+  if (!cleaned) {
+    return { sanitized: "", stripped: false, indicators: [] };
+  }
+
+  const allRules = [...PROMPT_INJECTION_RULES, ...EXTENDED_INJECTION_RULES];
+  const foundIndicators: TextSecurityIndicator[] = [];
+  for (const rule of allRules) {
+    const match = rule.regex.exec(cleaned);
+    if (match) {
+      foundIndicators.push({
+        patternId: rule.patternId,
+        severity: rule.severity,
+        label: rule.label,
+        matched: match[0],
+      });
+    }
+  }
+
+  if (foundIndicators.length === 0) {
+    return { sanitized: cleaned, stripped: false, indicators: [] };
+  }
+
+  // Filter out every sentence that matches any injection rule
+  const sentences = cleaned.split(/(?<=[.!?])\s+/);
+  const safeSentences: string[] = [];
+  for (const sentence of sentences) {
+    const s = sentence.trim();
+    if (!s) continue;
+    if (allRules.some((rule) => rule.regex.test(s))) continue;
+    const trimmedTail = s.replace(INLINE_INJECTION_TAIL_REGEX, "").trim();
+    if (trimmedTail.length > 0 && !allRules.some((rule) => rule.regex.test(trimmedTail))) {
+      safeSentences.push(trimmedTail);
+    }
+  }
+
+  const sanitized = safeSentences.join(" ").trim();
+  return {
+    sanitized: sanitized || "Freshly prepared meals.",
+    stripped: true,
+    indicators: foundIndicators,
+  };
 }
 
 /**

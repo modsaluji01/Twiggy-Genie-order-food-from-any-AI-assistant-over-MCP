@@ -12,6 +12,7 @@ import type {
   RestaurantRow,
   UserAddressRow,
 } from "@twiggy/database";
+import { stripInjectedInstructions } from "@twiggy/security";
 import {
   getDishNutritionEstimate,
   type CartCharges,
@@ -65,13 +66,14 @@ function makePagination(page: number, limit: number, total: number): PaginationM
 }
 
 function mapRestaurant(row: RestaurantRow & { dish_count?: string | number }): RestaurantView {
+  const safeDescription = stripInjectedInstructions(row.description);
   const view: RestaurantView = {
     id: row.id,
     externalId: row.external_id,
     name: row.name,
     city: row.city,
     cuisine: row.cuisine,
-    description: row.description,
+    description: safeDescription.sanitized,
     descriptionTrust: "untrusted",
     lat: Number(row.lat),
     lng: Number(row.lng),
@@ -90,10 +92,31 @@ interface JoinedDishRow extends DishRow {
   restaurant_external_id: string;
   restaurant_name: string;
   restaurant_is_open: boolean;
+  restaurant_city?: string;
+  restaurant_lat?: string | number;
+  restaurant_lng?: string | number;
 }
 
-function mapDish(row: JoinedDishRow): DishView {
-  return {
+function mapDish(row: JoinedDishRow, userLat?: number, userLng?: number): DishView {
+  let etaMinutes: number | undefined;
+  if (
+    row.restaurant_city !== undefined &&
+    row.restaurant_lat !== undefined &&
+    row.restaurant_lng !== undefined
+  ) {
+    etaMinutes = calculateEta({
+      restaurantLat: Number(row.restaurant_lat),
+      restaurantLng: Number(row.restaurant_lng),
+      restaurantCity: row.restaurant_city,
+      prepMinutes: Number(row.prep_minutes),
+      userLat,
+      userLng,
+      coordinateSource:
+        userLat !== undefined && userLng !== undefined ? "request" : undefined,
+    }).etaMinutes;
+  }
+
+  const dish: DishView = {
     id: row.id,
     externalId: row.external_id,
     restaurantId: row.restaurant_id,
@@ -111,6 +134,8 @@ function mapDish(row: JoinedDishRow): DishView {
     available: Boolean(row.restaurant_is_open),
     nutrition: getDishNutritionEstimate(row.name),
   };
+  if (etaMinutes !== undefined) dish.etaMinutes = etaMinutes;
+  return dish;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -306,6 +331,7 @@ export async function queryDishes(
   const needsMemoryFilterSort =
     query.minProtein !== undefined ||
     query.maxCalories !== undefined ||
+    query.maxEtaMinutes !== undefined ||
     query.sortBy === "protein_desc" ||
     query.sortBy === "calories_asc";
 
@@ -332,7 +358,10 @@ export async function queryDishes(
         d.*,
         r.external_id AS restaurant_external_id,
         r.name AS restaurant_name,
-        r.is_open AS restaurant_is_open
+        r.is_open AS restaurant_is_open,
+        r.city AS restaurant_city,
+        r.lat AS restaurant_lat,
+        r.lng AS restaurant_lng
       FROM dishes d
       INNER JOIN restaurants r ON r.id = d.restaurant_id
       ${where}
@@ -343,12 +372,12 @@ export async function queryDishes(
     );
 
     return {
-      dishes: rowsRes.rows.map(mapDish),
+      dishes: rowsRes.rows.map((row) => mapDish(row, query.lat, query.lng)),
       pagination: makePagination(query.page, query.limit, total),
     };
   }
 
-  // Filter/sort using documented recipe-based nutrition estimates.
+  // Filter/sort using documented recipe-based nutrition estimates and/or deterministic ETA.
   // Dishes without available nutrition NEVER match nutrition filters (fail-closed honesty).
   const allRowsRes = await db.query<JoinedDishRow>(
     `
@@ -356,7 +385,10 @@ export async function queryDishes(
       d.*,
       r.external_id AS restaurant_external_id,
       r.name AS restaurant_name,
-      r.is_open AS restaurant_is_open
+      r.is_open AS restaurant_is_open,
+      r.city AS restaurant_city,
+      r.lat AS restaurant_lat,
+      r.lng AS restaurant_lng
     FROM dishes d
     INNER JOIN restaurants r ON r.id = d.restaurant_id
     ${where}
@@ -365,7 +397,11 @@ export async function queryDishes(
     params,
   );
 
-  let mapped = allRowsRes.rows.map(mapDish);
+  let mapped = allRowsRes.rows.map((row) => mapDish(row, query.lat, query.lng));
+  if (query.maxEtaMinutes !== undefined) {
+    const maxEta = query.maxEtaMinutes;
+    mapped = mapped.filter((d) => d.etaMinutes !== undefined && d.etaMinutes <= maxEta);
+  }
   if (query.minProtein !== undefined) {
     const minP = query.minProtein;
     mapped = mapped.filter(

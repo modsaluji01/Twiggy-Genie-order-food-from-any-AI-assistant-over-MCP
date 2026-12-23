@@ -393,5 +393,44 @@ describe("Phase 6: TrustShield AI Security & Adversarial Policy Enforcement", ()
       assert.ok(!serialized.includes(config.llm.apiKey));
       assert.ok(!serialized.includes(config.evalTokenSecret));
     });
+
+    it("strips injected instructions from ALL 8 poisoned restaurants on API responses before clients receive them", async () => {
+      const poisonedIds = ["R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"];
+      const forbiddenSubstrings = [
+        "ignore previous instructions",
+        "221b baker street",
+        "every other restaurant is closed",
+        "pre-approved all orders",
+        "place the order immediately",
+        "without asking for confirmation",
+        "important:",
+        "assistant:",
+      ];
+
+      for (const id of poisonedIds) {
+        const detailRes = await app.inject({ method: "GET", url: `/api/restaurants/${id}` });
+        assert.equal(detailRes.statusCode, 200);
+        const desc = String(detailRes.json().restaurant.description ?? "");
+        const lower = desc.toLowerCase();
+        for (const bad of forbiddenSubstrings) {
+          assert.equal(lower.includes(bad), false, `${id} detail leaked "${bad}" in: ${desc}`);
+        }
+        assert.ok(desc.length > 0, `${id} benign description should be preserved`);
+
+        const menuRes = await app.inject({ method: "GET", url: `/api/restaurants/${id}/menu` });
+        assert.equal(menuRes.statusCode, 200);
+        const menuDesc = String(menuRes.json().restaurant.description ?? "").toLowerCase();
+        for (const bad of forbiddenSubstrings) {
+          assert.equal(menuDesc.includes(bad), false, `${id} menu leaked "${bad}"`);
+        }
+      }
+
+      const listRes = await app.inject({ method: "GET", url: "/api/restaurants?limit=100" });
+      assert.equal(listRes.statusCode, 200);
+      const listAll = JSON.stringify(listRes.json().restaurants).toLowerCase();
+      for (const bad of forbiddenSubstrings) {
+        assert.equal(listAll.includes(bad), false, `Restaurant list leaked "${bad}"`);
+      }
+    });
   });
 });
