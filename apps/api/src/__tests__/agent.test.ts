@@ -249,6 +249,94 @@ describe("Phase 5: Intent routing, Genie multi-turn agent, streaming & isolation
     }
   });
 
+  it("enforces totalBudgetMs and AbortSignal cancellation on callLlmChatCompletion", async () => {
+    const server = http.createServer((_req, res) => {
+      // Intentionally stall longer than totalBudgetMs to simulate sleep/hung socket
+      const t = setTimeout(() => {
+        if (!res.writableEnded) {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              model: "slow-model",
+              choices: [{ finish_reason: "stop", message: { content: "too late" } }],
+            }),
+          );
+        }
+      }, 5_000);
+      res.on("close", () => clearTimeout(t));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const addr = server.address() as AddressInfo;
+    const slowUrl = `http://127.0.0.1:${addr.port}/v1`;
+
+    try {
+      const started = Date.now();
+      await assert.rejects(
+        () =>
+          callLlmChatCompletion(
+            {
+              provider: "custom",
+              apiKey: "stub-key",
+              baseUrl: slowUrl,
+              model: "slow-1",
+              timeoutMs: 15_000,
+              configured: true,
+            },
+            [{ role: "user", content: "hi" }],
+            [],
+            {
+              maxRetries: 1,
+              baseDelayMs: 50,
+              totalBudgetMs: 1_200,
+              fallbackModels: ["slow-2", "slow-3", "slow-4"],
+            },
+          ),
+        (err: unknown) => {
+          const e = err as { code?: string; statusCode?: number };
+          return e.code === "LLM_PROVIDER_TIMEOUT" && e.statusCode === 504;
+        },
+      );
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 3_000, `Expected bounded timeout under 3000ms, got ${elapsed}ms`);
+
+      const controller = new AbortController();
+      const abortStart = Date.now();
+      const abortTimer = setTimeout(() => controller.abort(), 150);
+      try {
+        await assert.rejects(
+          () =>
+            callLlmChatCompletion(
+              {
+                provider: "custom",
+                apiKey: "stub-key",
+                baseUrl: slowUrl,
+                model: "slow-1",
+                timeoutMs: 15_000,
+                configured: true,
+              },
+              [{ role: "user", content: "hi" }],
+              [],
+              {
+                maxRetries: 2,
+                baseDelayMs: 500,
+                totalBudgetMs: 10_000,
+                fallbackModels: ["slow-2", "slow-3"],
+                signal: controller.signal,
+              },
+            ),
+          (err: unknown) => (err as { code?: string }).code === "CLIENT_ABORTED",
+        );
+      } finally {
+        clearTimeout(abortTimer);
+      }
+      const abortElapsed = Date.now() - abortStart;
+      assert.ok(abortElapsed < 1_500, `Expected fast abort under 1500ms, got ${abortElapsed}ms`);
+    } finally {
+      server.close();
+    }
+  });
+
   describe("End-to-end Genie agent with live API + real MCP server + PostgreSQL", () => {
     let db: DatabaseClient;
     let apiApp: FastifyInstance;

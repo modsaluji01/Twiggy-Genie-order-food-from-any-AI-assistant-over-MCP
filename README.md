@@ -90,7 +90,7 @@ Latest run stored in [`evals/results/latest-report.json`](evals/results/latest-r
 | Budget violations | **0** |
 | Invalid order attempts succeeded | **0** |
 | Average MCP tool calls / intent | **4.9** |
-| Average latency | **70.38 ms** |
+| Average latency | **74.95 ms** |
 | Measured LLM tokens / cost | `null` (honestly reported separately from live LLM runs) |
 
 *(Note: during our first eval run, Intent #5 scored `38/40` due to an overly broad orphan-quantity regex in `intent.ts` — fixed and documented in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).)*

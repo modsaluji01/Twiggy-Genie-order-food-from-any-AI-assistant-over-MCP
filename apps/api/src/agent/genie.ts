@@ -52,6 +52,8 @@ import {
 } from "./repository.js";
 
 const MAX_TOOL_ROUNDS = 6;
+const DEFAULT_TURN_BUDGET_MS = 48_000;
+const MAX_LLM_CALL_BUDGET_MS = 32_000;
 
 export interface GenieEventCallbacks {
   onMeta?: (meta: {
@@ -456,9 +458,12 @@ export async function runGenieTurn(params: {
   conversationId?: string;
   message: string;
   ipAddress?: string;
+  signal?: AbortSignal;
+  turnBudgetMs?: number;
   callbacks?: GenieEventCallbacks;
 }): Promise<GenieRunResult> {
-  const { db, config, userId, bearerToken, message, callbacks } = params;
+  const { db, config, userId, bearerToken, message, callbacks, signal } = params;
+  const turnDeadline = Date.now() + (params.turnBudgetMs ?? DEFAULT_TURN_BUDGET_MS);
 
   const profile = await getOwnedProfile(db, userId);
   if (!profile) {
@@ -513,11 +518,29 @@ export async function runGenieTurn(params: {
     intent: classification.intent,
   });
 
+  // Emit meta right away so the client tracks conversationId & history even if MCP/LLM times out
+  callbacks?.onMeta?.({
+    conversationId: conversationRow.id,
+    intent: classification.intent,
+    provider: config.llm.provider,
+    model: config.llm.model,
+  });
+
+  if (signal?.aborted) {
+    throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+  }
+
   // Connect to authenticated remote MCP server using user's exact Bearer token
   let mcp;
   try {
-    mcp = await connectMcpBridge(config.mcpServerUrl, bearerToken);
+    mcp = await connectMcpBridge(config.mcpServerUrl, bearerToken, {
+      timeoutMs: Math.min(10_000, Math.max(2_000, turnDeadline - Date.now())),
+      signal,
+    });
   } catch (error) {
+    if (signal?.aborted) {
+      throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+    }
     const detail = error instanceof Error ? error.message : "MCP connection error";
     throw new HttpError(
       502,
@@ -615,7 +638,21 @@ export async function runGenieTurn(params: {
     let usedModel = config.llm.model;
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const completion = await callLlmChatCompletion(config.llm, llmMessages, availableTools);
+      if (signal?.aborted) {
+        throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+      }
+      const remainingTurnMs = turnDeadline - Date.now();
+      if (remainingTurnMs < 2_000) {
+        throw new HttpError(
+          504,
+          "LLM_PROVIDER_TIMEOUT",
+          `Genie exceeded its ${Math.round((params.turnBudgetMs ?? DEFAULT_TURN_BUDGET_MS) / 1000)}s turn budget. Please try again.`,
+        );
+      }
+      const completion = await callLlmChatCompletion(config.llm, llmMessages, availableTools, {
+        signal,
+        totalBudgetMs: Math.min(MAX_LLM_CALL_BUDGET_MS, remainingTurnMs),
+      });
       usedModel = completion.model;
 
       if (completion.toolCalls.length === 0) {

@@ -151,6 +151,22 @@ export async function registerAgentRoutes(
     });
     reply.raw.flushHeaders?.();
 
+    // Detect real client disconnects on reply.raw (not request.raw, which closes once the POST body finishes).
+    const abortController = new AbortController();
+    const onClientClose = () => {
+      if (!reply.raw.writableEnded) {
+        abortController.abort();
+      }
+    };
+    reply.raw.on("close", onClientClose);
+
+    // Keep SSE connection alive across slow LLM/MCP waits so OS/proxies never stall silently.
+    const keepaliveTimer = setInterval(() => {
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) {
+        reply.raw.write(": keepalive\n\n");
+      }
+    }, 10_000);
+
     try {
       const result = await runGenieTurn({
         db,
@@ -160,6 +176,7 @@ export async function registerAgentRoutes(
         conversationId: parsed.data.conversationId,
         message: parsed.data.message,
         ipAddress: request.ip,
+        signal: abortController.signal,
         callbacks: {
           onMeta: (meta) => writeSse(reply, "meta", meta),
           onTrace: (trace) => writeSse(reply, "trace", trace),
@@ -169,17 +186,26 @@ export async function registerAgentRoutes(
       });
       writeSse(reply, "done", result);
     } catch (error) {
-      const httpErr =
-        error instanceof HttpError
-          ? { code: error.code, message: error.message, statusCode: error.statusCode }
-          : {
-              code: "AGENT_ERROR",
-              message: error instanceof Error ? error.message : "Agent request failed.",
-              statusCode: 500,
-            };
-      writeSse(reply, "error", httpErr);
+      const isClientAborted =
+        abortController.signal.aborted ||
+        (error instanceof HttpError && error.code === "CLIENT_ABORTED");
+      if (!isClientAborted) {
+        const httpErr =
+          error instanceof HttpError
+            ? { code: error.code, message: error.message, statusCode: error.statusCode }
+            : {
+                code: "AGENT_ERROR",
+                message: error instanceof Error ? error.message : "Agent request failed.",
+                statusCode: 500,
+              };
+        writeSse(reply, "error", httpErr);
+      }
     } finally {
-      reply.raw.end();
+      clearInterval(keepaliveTimer);
+      reply.raw.off("close", onClientClose);
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
     }
   });
 }

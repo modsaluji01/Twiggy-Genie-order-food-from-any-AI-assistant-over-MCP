@@ -346,6 +346,9 @@ function GenieChatContent() {
         },
         {
           onMeta: (meta) => {
+            if (!activeId) {
+              void loadConversations();
+            }
             setActiveId(meta.conversationId);
           },
           onTrace: (trace) => {
@@ -401,6 +404,16 @@ function GenieChatContent() {
             setStreamingText("");
             setLiveTraces([]);
             if (err.code !== "ABORTED") {
+              void loadConversations();
+              if (
+                err.code === "NETWORK_ERROR" ||
+                err.code === "REQUEST_TIMEOUT" ||
+                err.code === "MCP_SERVER_UNAVAILABLE" ||
+                err.code === "STREAM_INTERRUPTED" ||
+                err.code === "LLM_PROVIDER_TIMEOUT"
+              ) {
+                void checkProviderStatus();
+              }
               pushToast({
                 tone: "error",
                 title: err.code === "LLM_PROVIDER_NOT_CONFIGURED" ? "AI provider not configured" : "Genie error",

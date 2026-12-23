@@ -57,20 +57,36 @@ function parseRetryAfterMs(headerValue: string | null): number | null {
   return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export interface LlmCallOptions {
   maxRetries?: number;
   baseDelayMs?: number;
   fallbackModels?: readonly string[];
+  totalBudgetMs?: number;
+  signal?: AbortSignal;
 }
+
+const DEFAULT_TOTAL_BUDGET_MS = 35_000;
+const MIN_ATTEMPT_BUDGET_MS = 1_000;
 
 /**
  * Call any OpenAI-compatible Chat Completions endpoint with tool calling,
- * strict per-request timeouts, bounded retries, and automatic Gemini fallback
- * when Google returns temporary high-demand 503/429 or timeouts.
+ * strict per-attempt AND total wall-clock deadlines, abort propagation, bounded retries,
+ * and automatic Gemini fallback when Google returns temporary high-demand 503/429 or timeouts.
  * NEVER fabricates mock responses when unconfigured or failing — throws transparent HttpErrors.
  */
 export async function callLlmChatCompletion(
@@ -89,6 +105,9 @@ export async function callLlmChatCompletion(
 
   const maxRetries = options.maxRetries ?? MAX_TRANSIENT_RETRIES;
   const baseDelayMs = options.baseDelayMs ?? 300;
+  const totalBudgetMs = options.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS;
+  const callerSignal = options.signal;
+  const deadline = Date.now() + totalBudgetMs;
   const endpoint = `${config.baseUrl}/chat/completions`;
 
   const candidateModels = [config.model];
@@ -101,13 +120,17 @@ export async function callLlmChatCompletion(
     }
   }
 
-  // Keep per-model timeout snappy when fallback models are available so total wait stays bounded
+  // Keep per-model timeout snappy when fallback models are available so total wait stays well under client timeout.
   const perModelTimeoutMs =
-    candidateModels.length > 1 ? Math.min(config.timeoutMs, 15_000) : config.timeoutMs;
+    candidateModels.length > 1 ? Math.min(config.timeoutMs, 12_000) : config.timeoutMs;
 
+  const attemptSummaries: string[] = [];
   let lastError: HttpError | null = null;
 
   for (let modelIdx = 0; modelIdx < candidateModels.length; modelIdx++) {
+    if (callerSignal?.aborted) {
+      throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+    }
     const activeModel = candidateModels[modelIdx] ?? config.model;
     const hasAnotherModel = modelIdx < candidateModels.length - 1;
     const requestBody = JSON.stringify({
@@ -119,6 +142,29 @@ export async function callLlmChatCompletion(
     });
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (callerSignal?.aborted) {
+        throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+      }
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < MIN_ATTEMPT_BUDGET_MS) {
+        const tried = attemptSummaries.length > 0 ? ` Attempted: ${attemptSummaries.join("; ")}.` : "";
+        throw new HttpError(
+          504,
+          "LLM_PROVIDER_TIMEOUT",
+          `LLM provider "${config.provider}" exceeded its ${Math.round(totalBudgetMs / 1000)}s turn budget.${tried}`,
+        );
+      }
+
+      const attemptTimeoutMs = Math.max(
+        MIN_ATTEMPT_BUDGET_MS,
+        Math.min(perModelTimeoutMs, remainingMs),
+      );
+      const timeoutSignal = AbortSignal.timeout(attemptTimeoutMs);
+      const combinedSignal = callerSignal
+        ? AbortSignal.any([callerSignal, timeoutSignal])
+        : timeoutSignal;
+
       let response: Response;
       try {
         response = await fetch(endpoint, {
@@ -128,26 +174,47 @@ export async function callLlmChatCompletion(
             "Content-Type": "application/json",
           },
           body: requestBody,
-          signal: AbortSignal.timeout(perModelTimeoutMs),
+          signal: combinedSignal,
         });
       } catch (error) {
+        if (callerSignal?.aborted) {
+          throw new HttpError(499, "CLIENT_ABORTED", "Request cancelled by client.");
+        }
         const detail = error instanceof Error ? error.message : "Network error";
-        const isTimeout = error instanceof Error && error.name === "TimeoutError";
+        const isTimeout =
+          timeoutSignal.aborted ||
+          (error instanceof Error && error.name === "TimeoutError");
+        attemptSummaries.push(
+          `${activeModel}: ${isTimeout ? `timeout (${attemptTimeoutMs}ms)` : detail.slice(0, 80)}`,
+        );
         lastError = new HttpError(
           isTimeout ? 504 : 502,
           isTimeout ? "LLM_PROVIDER_TIMEOUT" : "LLM_PROVIDER_ERROR",
           isTimeout
-            ? `LLM provider "${config.provider}" (${activeModel}) timed out after ${perModelTimeoutMs}ms.`
+            ? `LLM provider "${config.provider}" (${activeModel}) timed out after ${attemptTimeoutMs}ms.`
             : `Failed to reach LLM provider "${config.provider}" (${detail}).`,
         );
-        if (attempt < maxRetries && isRetryableNetworkError(error)) {
-          await sleep(baseDelayMs * 2 ** attempt);
+        const sleepMs = Math.min(
+          baseDelayMs * 2 ** attempt,
+          Math.max(0, deadline - Date.now() - MIN_ATTEMPT_BUDGET_MS),
+        );
+        if (attempt < maxRetries && isRetryableNetworkError(error) && sleepMs > 0) {
+          await sleep(sleepMs, callerSignal);
           continue;
         }
-        if (isTimeout && hasAnotherModel) {
-          break; // Move straight to next fallback model
+        if (isTimeout && hasAnotherModel && deadline - Date.now() >= MIN_ATTEMPT_BUDGET_MS) {
+          break; // Move straight to next fallback model while budget remains
         }
-        if (!hasAnotherModel) throw lastError;
+        if (!hasAnotherModel || deadline - Date.now() < MIN_ATTEMPT_BUDGET_MS) {
+          if (attemptSummaries.length > 1) {
+            throw new HttpError(
+              lastError.statusCode,
+              lastError.code,
+              `LLM provider "${config.provider}" failed across fallback models. Attempted: ${attemptSummaries.join("; ")}.`,
+            );
+          }
+          throw lastError;
+        }
         break;
       }
 
@@ -176,6 +243,7 @@ export async function callLlmChatCompletion(
         }
         if (!providerMessage) providerMessage = response.statusText || "Upstream error";
 
+        attemptSummaries.push(`${activeModel}: HTTP ${response.status}`);
         lastError = new HttpError(
           502,
           "LLM_PROVIDER_ERROR",
@@ -184,11 +252,19 @@ export async function callLlmChatCompletion(
 
         const canTryFallback =
           hasAnotherModel &&
+          deadline - Date.now() >= MIN_ATTEMPT_BUDGET_MS &&
           (RETRYABLE_STATUS_CODES.has(response.status) || response.status === 404);
 
-        if (attempt < maxRetries && RETRYABLE_STATUS_CODES.has(response.status)) {
-          const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
-          await sleep(retryAfter ?? baseDelayMs * 2 ** attempt);
+        const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
+        const maxSleep = Math.max(0, deadline - Date.now() - MIN_ATTEMPT_BUDGET_MS);
+        const sleepMs = Math.min(retryAfter ?? baseDelayMs * 2 ** attempt, maxSleep);
+
+        if (
+          attempt < maxRetries &&
+          RETRYABLE_STATUS_CODES.has(response.status) &&
+          maxSleep >= 50
+        ) {
+          await sleep(sleepMs, callerSignal);
           continue;
         }
         if (canTryFallback) {
