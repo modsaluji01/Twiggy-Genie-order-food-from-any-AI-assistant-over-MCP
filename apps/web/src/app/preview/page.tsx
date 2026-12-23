@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import { apiRequest, type OrderPreviewView, type OrderView } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
 import { useAuth, useCart, useToast } from "@/components/providers";
+import { useOrderEffects } from "@/components/OrderEffectsProvider";
 import { AppShell } from "@/components/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ export default function PreviewOrderPage() {
   const { user, token } = useAuth();
   const { refreshCart } = useCart();
   const { pushToast } = useToast();
+  const { celebrateOrder } = useOrderEffects();
 
   const [preview, setPreview] = useState<OrderPreviewView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,6 +57,7 @@ export default function PreviewOrderPage() {
         },
       });
       await refreshCart();
+      celebrateOrder(res.order);
       pushToast({ tone: "success", title: "Order placed!", description: `Tracking ${res.order.restaurant.name}` });
       router.push(`/orders/${res.order.id}`);
     } catch (err) {

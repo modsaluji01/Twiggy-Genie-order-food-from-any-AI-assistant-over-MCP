@@ -11,6 +11,8 @@ import {
   type CartView,
   type PublicUserProfile,
 } from "@/lib/api";
+import { OrderEffectsProvider } from "./OrderEffectsProvider";
+import { SiteExperienceOverlays } from "./SiteExperienceOverlays";
 
 /* -------------------------------------------------------------------------- */
 /* Theme Provider (Dark charcoal/navy default + Light mode toggle)            */
@@ -462,7 +464,12 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <CartProvider>{children}</CartProvider>
+          <CartProvider>
+            <OrderEffectsProvider>
+              <SiteExperienceOverlays />
+              {children}
+            </OrderEffectsProvider>
+          </CartProvider>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>

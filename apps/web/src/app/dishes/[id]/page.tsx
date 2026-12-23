@@ -21,7 +21,9 @@ import { evaluateDishSafety } from "@twiggy/security";
 import type { EtaBreakdown } from "@twiggy/shared";
 import { apiRequest, type DishView, type RestaurantView } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
+import { getDishImageUrl } from "@/lib/food-images";
 import { useAuth, useCart } from "@/components/providers";
+import { useOrderEffects } from "@/components/OrderEffectsProvider";
 import { AppShell } from "@/components/AppShell";
 import { FoodImage } from "@/components/FoodImage";
 import { NutritionRings } from "@/components/NutritionRings";
@@ -42,6 +44,7 @@ export default function DishDetailsPage() {
 
   const { user } = useAuth();
   const { addDish, addingDishId, setDrawerOpen } = useCart();
+  const { flyToCart } = useOrderEffects();
 
   const [data, setData] = useState<DishDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -85,10 +88,14 @@ export default function DishDetailsPage() {
         )
       : { allowed: true, reason: null };
 
-  const handleAdd = async () => {
+  const handleAdd = async (e: React.MouseEvent<HTMLButtonElement>) => {
     if (!dish) return;
+    const sourceBtn = e.currentTarget;
     const ok = await addDish(dish.externalId, qty);
-    if (ok) setDrawerOpen(true);
+    if (ok) {
+      flyToCart(sourceBtn, getDishImageUrl(dish.name), dish.name);
+      window.setTimeout(() => setDrawerOpen(true), 1160);
+    }
   };
 
   // Macro energy split for animated visualization
@@ -264,7 +271,7 @@ export default function DishDetailsPage() {
                         !safety.allowed ||
                         addingDishId === dish.externalId
                       }
-                      onClick={() => void handleAdd()}
+                      onClick={(e) => void handleAdd(e)}
                     >
                       <Plus className="h-4 w-4" />
                       {!safety.allowed

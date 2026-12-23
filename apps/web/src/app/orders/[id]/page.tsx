@@ -9,6 +9,7 @@ import { apiRequest, subscribeOrderStream, type OrderView } from "@/lib/api";
 import { ORDER_LIFECYCLE, cn, formatInr } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
+import { OrderRouteTracker } from "@/components/OrderRouteTracker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -199,6 +200,14 @@ export default function OrderTrackingPage() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-6">
+                {/* Animated live delivery corridor synced to actual SSE status */}
+                <OrderRouteTracker
+                  status={order.status}
+                  restaurantName={order.restaurant.name}
+                  etaMinutes={order.etaMinutes}
+                  distanceKm={order.deliveryDistanceKm}
+                />
+
                 {/* Lifecycle stepper */}
                 {order.status === "CANCELLED" ? (
                   <div className="flex items-center gap-3 rounded-md border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-400">

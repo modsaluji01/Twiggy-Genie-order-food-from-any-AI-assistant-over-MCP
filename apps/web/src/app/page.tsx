@@ -9,7 +9,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   Clock,
-  Flame,
   Lock,
   MapPin,
   Search,

@@ -38,6 +38,7 @@ import {
 } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
 import { useAuth, useCart, useToast } from "@/components/providers";
+import { useOrderEffects } from "@/components/OrderEffectsProvider";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
@@ -110,6 +111,7 @@ function GenieChatContent() {
   const { user, token } = useAuth();
   const { refreshCart } = useCart();
   const { pushToast } = useToast();
+  const { celebrateOrder } = useOrderEffects();
 
   const [providerStatus, setProviderStatus] = useState<{
     provider: string;
@@ -385,6 +387,12 @@ function GenieChatContent() {
             setPendingPreview(result.pendingConfirmation);
             setStreamingText("");
             setLiveTraces([]);
+            if (
+              result.order &&
+              result.toolTraces.some((t) => t.tool === "place_order" && t.status === "succeeded")
+            ) {
+              celebrateOrder(result.order);
+            }
             speakText(result.message);
             void refreshCart();
             void loadConversations();

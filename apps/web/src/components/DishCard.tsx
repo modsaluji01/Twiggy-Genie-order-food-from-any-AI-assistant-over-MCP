@@ -6,7 +6,9 @@ import { Clock, Flame, Plus, Star } from "lucide-react";
 import { evaluateDishSafety } from "@twiggy/security";
 import type { DishView } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
+import { getDishImageUrl } from "@/lib/food-images";
 import { useAuth, useCart } from "./providers";
+import { useOrderEffects } from "./OrderEffectsProvider";
 import { FoodImage } from "./FoodImage";
 import { TiltCard } from "./TiltCard";
 import { Badge } from "./ui/badge";
@@ -25,6 +27,7 @@ interface DishCardProps {
 export function DishCard({ dish, onAdded }: DishCardProps) {
   const { user } = useAuth();
   const { addDish, addingDishId, setDrawerOpen } = useCart();
+  const { flyToCart } = useOrderEffects();
 
   const safety = user
     ? evaluateDishSafety(
@@ -40,11 +43,16 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
 
   const nutrition = dish.nutrition;
 
-  const handleAdd = async () => {
+  const handleAdd = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    const sourceBtn = e.currentTarget;
     const ok = await addDish(dish.externalId, 1);
     if (ok) {
-      if (onAdded) onAdded();
-      else setDrawerOpen(true);
+      flyToCart(sourceBtn, getDishImageUrl(dish.name), dish.name);
+      if (onAdded) {
+        onAdded();
+      } else {
+        window.setTimeout(() => setDrawerOpen(true), 1160);
+      }
     }
   };
 
@@ -142,7 +150,7 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
                   !safety.allowed ||
                   addingDishId === dish.externalId
                 }
-                onClick={() => void handleAdd()}
+                onClick={(e) => void handleAdd(e)}
               >
                 <Plus className="h-3.5 w-3.5" />
                 {!safety.allowed

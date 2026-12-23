@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import {
   Menu,
   Moon,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth, useCart, useTheme } from "./providers";
+import { useOrderEffects } from "./OrderEffectsProvider";
 import { LiveCartDrawer } from "./LiveCartDrawer";
 import { Button } from "./ui/button";
 
@@ -33,7 +34,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { user } = useAuth();
   const { cart, setDrawerOpen } = useCart();
+  const { cartPulseTick } = useOrderEffects();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const { scrollYProgress } = useScroll();
+  const smoothScroll = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 26,
+    restDelta: 0.001,
+  });
 
   const itemCount =
     cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
@@ -60,12 +69,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     key={link.href}
                     href={link.href}
                     className={cn(
-                      "rounded-sm px-3 py-1.5 text-sm font-medium transition-colors",
+                      "relative rounded-sm px-3 py-1.5 text-sm font-medium transition-colors",
                       active
-                        ? "bg-lime-soft text-lime-accent"
-                        : "text-muted hover:bg-surface-hover hover:text-foreground",
+                        ? "text-lime-accent"
+                        : "text-muted hover:text-foreground",
                     )}
                   >
+                    {active ? (
+                      <motion.span
+                        layoutId="nav-active-pill"
+                        transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                        className="absolute inset-0 -z-10 rounded-sm border border-lime-accent/35 bg-lime-soft shadow-[0_0_18px_rgba(198,245,106,0.18)]"
+                      />
+                    ) : null}
                     {link.href === "/genie" ? (
                       <span className="inline-flex items-center gap-1.5">
                         <Sparkles className="h-3.5 w-3.5" />
@@ -90,20 +106,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
 
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setDrawerOpen(true)}
-              aria-label={`Open live cart (${itemCount} items)`}
+            <motion.div
+              key={cartPulseTick}
+              initial={cartPulseTick > 0 ? { scale: 1.24 } : false}
+              animate={{ scale: 1 }}
+              transition={{ type: "spring", stiffness: 360, damping: 16 }}
+              className="relative"
             >
-              <ShoppingBag className="h-4 w-4" />
-              <span className="hidden sm:inline">Cart</span>
-              {itemCount > 0 ? (
-                <span className="grid h-5 min-w-[20px] place-items-center rounded-full bg-lime-accent px-1.5 text-[11px] font-bold text-lime-ink">
-                  {itemCount}
-                </span>
+              {cartPulseTick > 0 ? (
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ scale: 0.85, opacity: 0.9 }}
+                  animate={{ scale: 1.9, opacity: 0 }}
+                  transition={{ duration: 0.55, ease: "easeOut" }}
+                  className="pointer-events-none absolute inset-0 rounded-md border-2 border-lime-accent"
+                />
               ) : null}
-            </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-cart-target="true"
+                onClick={() => setDrawerOpen(true)}
+                aria-label={`Open live cart (${itemCount} items)`}
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span className="hidden sm:inline">Cart</span>
+                {itemCount > 0 ? (
+                  <motion.span
+                    key={itemCount}
+                    initial={{ scale: 0.5 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: "spring", stiffness: 420, damping: 18 }}
+                    className="grid h-5 min-w-[20px] place-items-center rounded-full bg-lime-accent px-1.5 text-[11px] font-bold text-lime-ink"
+                  >
+                    {itemCount}
+                  </motion.span>
+                ) : null}
+              </Button>
+            </motion.div>
 
             {user ? (
               <div className="hidden items-center gap-1.5 sm:flex">
@@ -202,11 +242,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </motion.nav>
           ) : null}
         </AnimatePresence>
+        {/* Scroll progress hairline */}
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX: smoothScroll, transformOrigin: "0% 50%" }}
+          className="h-[2px] w-full bg-gradient-to-r from-lime-accent/60 via-lime-accent to-amber-400"
+        />
       </header>
 
-      <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <motion.main
+        key={pathname}
+        id="main-content"
+        initial={{ opacity: 0, y: 16, scale: 0.99 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+        className="relative z-10 mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6"
+      >
         {children}
-      </main>
+      </motion.main>
 
       <footer className="border-t border-border bg-navy/50 py-10">
         <div className="mx-auto grid max-w-7xl gap-6 px-4 text-xs text-muted sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
