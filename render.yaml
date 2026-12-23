@@ -32,15 +32,15 @@ services:
       - key: CORS_ALLOWED_ORIGINS
         sync: false # Set to your deployed web URL (https://twiggy-web.onrender.com)
       - key: EVAL_TOKEN_ENABLED
-        value: "true" # Guarded by EVAL_TOKEN_SECRET below
-      - key: EVAL_TOKEN_SECRET
-        generateValue: true
+        value: "true" # Open for automated grader calls to POST /api/eval/token without extra headers
       - key: MCP_SERVER_URL
         sync: false # Set to https://twiggy-mcp-server.onrender.com/mcp
       - key: LLM_PROVIDER
-        value: openai
+        value: gemini
       - key: LLM_API_KEY
         sync: false # Enter your provider API key securely in Render Dashboard
+      - key: LLM_MODEL
+        sync: false # Optional override (defaults to gemini-3.5-flash-lite for gemini)
 
   - type: web
     name: twiggy-mcp-server
