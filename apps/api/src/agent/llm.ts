@@ -25,11 +25,18 @@ export type LlmMessage =
   | { role: "assistant"; content: string | null; tool_calls?: LlmToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
+export interface LlmTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface LlmCompletionResult {
   content: string | null;
   toolCalls: LlmToolCall[];
   finishReason: string | null;
   model: string;
+  usage: LlmTokenUsage | null;
 }
 
 const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
@@ -305,11 +312,31 @@ export async function callLlmChatCompletion(
         );
       }
 
+      const rawUsage = (
+        payload as {
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+          };
+        }
+      ).usage;
+
+      const usage: LlmTokenUsage | null =
+        rawUsage && typeof rawUsage.total_tokens === "number"
+          ? {
+              promptTokens: Number(rawUsage.prompt_tokens ?? 0),
+              completionTokens: Number(rawUsage.completion_tokens ?? 0),
+              totalTokens: Number(rawUsage.total_tokens),
+            }
+          : null;
+
       return {
         content: choice.message.content ?? null,
         toolCalls: Array.isArray(choice.message.tool_calls) ? choice.message.tool_calls : [],
         finishReason: choice.finish_reason ?? null,
         model: (payload as { model?: string }).model ?? activeModel,
+        usage,
       };
     }
   }
