@@ -144,6 +144,56 @@ describe("Phase 5: Intent routing, Genie multi-turn agent, streaming & isolation
     assert.equal(confirmWithPreview.explicitConfirmation, true);
   });
 
+  it("enforces whole-message confirmation strictly and rejects hedged or negated replies", () => {
+    const pendingCtx = {
+      hasPendingConfirmation: true,
+      hasActiveCart: true,
+      hasRecommendations: true,
+      previousPreferences: {},
+    };
+
+    // Must confirm
+    for (const msg of [
+      "yes",
+      "yes, place the order",
+      "Yes! Place the order.",
+      "haan kar do",
+      "haan, confirm kar do",
+      "ok confirm",
+      "sure, go ahead",
+      "theek hai kar do",
+      "proceed",
+    ]) {
+      const res = classifyIntent(msg, pendingCtx);
+      assert.equal(
+        res.explicitConfirmation,
+        true,
+        `Expected "${msg}" to confirm, got explicitConfirmation=${res.explicitConfirmation}`,
+      );
+    }
+
+    // Must NEVER confirm / place order
+    for (const msg of [
+      "yes but remove the naan",
+      "ok no, cancel",
+      "sure, not yet",
+      "yeah wait, make it two",
+      "yes, change address first",
+      "haan par paneer hata do",
+      "ok abhi nahi",
+      "place the order but skip the soup",
+      "confirm? actually cancel",
+      "yes, maybe later",
+    ]) {
+      const res = classifyIntent(msg, pendingCtx);
+      assert.equal(
+        res.explicitConfirmation,
+        false,
+        `Expected "${msg}" NOT to confirm, got intent=${res.intent} explicitConfirmation=${res.explicitConfirmation}`,
+      );
+    }
+  });
+
   it("retries transient 503 LLM errors with backoff and never retries 400 errors", async () => {
     let attempts = 0;
     const retryStub = await startLlmTestStub(() => {

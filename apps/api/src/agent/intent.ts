@@ -18,8 +18,26 @@ export interface ClassifyContext {
   previousPreferences: ActivePreferencesContext;
 }
 
-const CONFIRMATION_REGEX =
-  /^(yes|yes please|yep|yeah|sure|ok|okay|confirm|confirmed|confirm order|place it|place the order|go ahead|do it|proceed|order it|book it|haan|han|theek hai|thik hai|kar do|confirm kar do|order place kar do|bhej do)\b/i;
+const NEGATION_OR_MOD_REGEX =
+  /\b(but|not|no|nope|nah|cancel|wait|remove|delete|change|swap|replace|instead|hold|later|yet|first|except|without|maybe|par|lekin|nahi|mat|ruko|hata|hatado|badal|pehle|baad|abhi nahi)\b/i;
+
+const WHOLE_CONFIRMATION_REGEX =
+  /^(?:(?:yes|yep|yeah|ok|okay|sure|haan|han|theek hai|thik hai)\s+)?(?:please\s+)?(?:yes|yep|yeah|ok|okay|sure|confirm|confirmed|confirm and place (?:it|(?:the |my )?order)|confirm (?:the |my )?order|place (?:it|(?:the |my )?order)|go ahead|do it|proceed|order it|book it|haan|han|theek hai|thik hai|kar do|confirm kar do|order place kar do|order confirm kar do|place kar do|order kar do|bhej do)(?:\s+please)?$/i;
+
+/**
+ * Returns true ONLY when the entire message is an unambiguous confirmation
+ * with no negation, hesitation, or modification clause.
+ */
+export function isWholeMessageConfirmation(rawMessage: string): boolean {
+  const cleaned = rawMessage
+    .trim()
+    .replace(/[.!?,;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return false;
+  if (NEGATION_OR_MOD_REGEX.test(cleaned)) return false;
+  return WHOLE_CONFIRMATION_REGEX.test(cleaned);
+}
 
 const VAGUE_REQUEST_REGEX =
   /^(something nice|anything|surprise me|food|hungry|idk|whatever|something good|eat|dinner|lunch|breakfast|snack|kuch accha|kuch acha|kuch bhi|bhook lagi hai|kuch khana hai)\s*[.!?]*$/i;
@@ -154,8 +172,8 @@ export function classifyIntent(
     prefs.quantity = qty;
   }
 
-  // 1. Explicit confirmation when a pending order preview exists
-  if (context.hasPendingConfirmation && CONFIRMATION_REGEX.test(message)) {
+  // 1. Explicit confirmation when a pending order preview exists (whole message MUST be a pure confirmation)
+  if (context.hasPendingConfirmation && isWholeMessageConfirmation(message)) {
     return {
       intent: "order_placement",
       confidence: 0.96,
@@ -214,7 +232,7 @@ export function classifyIntent(
     };
   }
 
-  // 5. Explicit order placement intent (without prior confirmation yet)
+  // 5. Explicit order placement intent (never treat modified/hedged phrases as confirmed!)
   if (
     /\b(place (?:the |my )?order|buy it|confirm (?:the |my )?order|submit order|order now|order place kar do|order confirm kar do)\b/i.test(
       lower,
@@ -224,12 +242,12 @@ export function classifyIntent(
       intent: "order_placement",
       confidence: 0.88,
       language,
-      explicitConfirmation: context.hasPendingConfirmation,
+      explicitConfirmation: false,
       needsClarification: !context.hasPendingConfirmation && !context.hasActiveCart,
       usePreferenceMemory,
       clarificationHint: !context.hasPendingConfirmation
         ? "Run preview_order first and ask the user to confirm before calling place_order."
-        : undefined,
+        : "Ask the user to reply with an unambiguous confirmation (or confirm after applying their requested change).",
       extractedPreferences: prefs,
     };
   }
