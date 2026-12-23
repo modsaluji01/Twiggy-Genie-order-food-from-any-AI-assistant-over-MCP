@@ -270,14 +270,22 @@ describe("Phase 4: Remote MCP Server (Streamable HTTP) & confirmation security",
 
     const menu = await clientA.callTool({
       name: "get_menu",
-      arguments: { restaurantId: "R001", vegType: "veg", limit: 5 },
+      arguments: { restaurantId: "R001", vegType: "veg", maxEtaMinutes: 60, lat: 12.9716, lng: 77.5946, limit: 5 },
     });
     assert.ok(!menu.isError);
-    const menuData = parseToolText(menu) as { dishes: Array<{ externalId: string; vegType: string }> };
+    const menuData = parseToolText(menu) as { dishes: Array<{ externalId: string; vegType: string; etaMinutes?: number }> };
     assert.ok(menuData.dishes.length > 0);
     for (const dish of menuData.dishes) {
       assert.equal(dish.vegType, "veg");
+      assert.ok(typeof dish.etaMinutes === "number" && dish.etaMinutes <= 60);
     }
+
+    const tooFast = await clientA.callTool({
+      name: "get_menu",
+      arguments: { restaurantId: "R001", maxEtaMinutes: 5, lat: 12.9716, lng: 77.5946, limit: 5 },
+    });
+    assert.ok(!tooFast.isError);
+    assert.equal((parseToolText(tooFast) as { dishes: unknown[] }).dishes.length, 0);
 
     const add = await clientA.callTool({
       name: "add_to_cart",

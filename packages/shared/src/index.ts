@@ -397,6 +397,9 @@ export const MenuQuerySchema = z.object({
   maxSpiceLevel: z.coerce.number().int().min(0).max(5).optional(),
   minSpiceLevel: z.coerce.number().int().min(0).max(5).optional(),
   maxPrepMinutes: z.coerce.number().int().positive().optional(),
+  maxEtaMinutes: z.coerce.number().int().positive().max(240).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
   minProtein: z.coerce.number().nonnegative().max(300).optional(),
   maxCalories: z.coerce.number().positive().max(5000).optional(),
   sortBy: z.enum(["rating", "price_asc", "price_desc", "protein_desc", "calories_asc", "prep_asc"]).optional(),
@@ -503,6 +506,7 @@ export interface DishView {
   allergens: string[];
   price: number;
   prepMinutes: number;
+  etaMinutes?: number;
   rating: number;
   available: boolean;
   nutrition?: DishNutritionEstimate | null;

@@ -222,6 +222,40 @@ describe("Phase 3: Commerce engine, ETA, cart, orders & lifecycle", () => {
       assert.ok(!d.allergens.includes("dairy"));
       assert.ok(!d.allergens.includes("gluten"));
     }
+
+    // maxEtaMinutes filter (ETA = prep time + distance-based travel)
+    const r001MenuAll = await app.inject({
+      method: "GET",
+      url: "/api/restaurants/R001/menu?lat=12.9716&lng=77.5946&limit=50",
+    });
+    assert.equal(r001MenuAll.statusCode, 200);
+    const allDishes = r001MenuAll.json().dishes as Array<{ etaMinutes: number; prepMinutes: number }>;
+    assert.ok(allDishes.length > 0);
+    const minEta = Math.min(...allDishes.map((d) => d.etaMinutes));
+    const maxEta = Math.max(...allDishes.map((d) => d.etaMinutes));
+    assert.ok(maxEta > minEta, "Expected dishes with varying prep/ETA times");
+
+    const filteredEtaRes = await app.inject({
+      method: "GET",
+      url: `/api/restaurants/R001/menu?lat=12.9716&lng=77.5946&maxEtaMinutes=${minEta + 5}&limit=50`,
+    });
+    assert.equal(filteredEtaRes.statusCode, 200);
+    const filteredDishes = filteredEtaRes.json().dishes as Array<{ etaMinutes: number; prepMinutes: number }>;
+    assert.ok(filteredDishes.length > 0);
+    assert.ok(filteredDishes.length < allDishes.length);
+    for (const d of filteredDishes) {
+      assert.ok(d.etaMinutes <= minEta + 5, `Dish ETA ${d.etaMinutes} exceeded ${minEta + 5}`);
+      assert.ok(d.etaMinutes >= d.prepMinutes, "ETA must include travel time on top of prepMinutes");
+    }
+
+    // Impossibly tight ETA returns 0 dishes cleanly
+    const zeroEtaRes = await app.inject({
+      method: "GET",
+      url: "/api/restaurants/R001/menu?lat=12.9716&lng=77.5946&maxEtaMinutes=5",
+    });
+    assert.equal(zeroEtaRes.statusCode, 200);
+    assert.equal(zeroEtaRes.json().dishes.length, 0);
+    assert.equal(zeroEtaRes.json().pagination.total, 0);
   });
 
   it("calculates deterministic delivery ETA with zero randomness", async () => {

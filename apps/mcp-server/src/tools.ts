@@ -81,6 +81,7 @@ const DishOutputSchema = z.object({
   allergens: z.array(z.string()),
   price: z.number(),
   prepMinutes: z.number(),
+  etaMinutes: z.number().optional(),
   rating: z.number(),
   available: z.boolean(),
   nutrition: DishNutritionOutputSchema.nullable().optional(),
@@ -272,7 +273,7 @@ export function createTwiggyMcpServer(apiClient: TwiggyApiClient): McpServer {
     {
       title: "Get Restaurant Menu",
       description:
-        "Retrieve dishes for a restaurant (accepts UUID or dataset ID like R001) with optional price, vegetarian, Jain-friendly, spice level, prep time, and allergen exclusion filters.",
+        "Retrieve dishes for a restaurant (accepts UUID or dataset ID like R001) with optional price, vegetarian, Jain-friendly, spice level, prep time, delivery ETA (maxEtaMinutes = prep time + distance-based travel), and allergen exclusion filters.",
       inputSchema: {
         restaurantId: z.string().trim().min(1).max(64).describe("Restaurant UUID or ID such as R001"),
         q: z.string().trim().max(120).optional(),
@@ -283,6 +284,9 @@ export function createTwiggyMcpServer(apiClient: TwiggyApiClient): McpServer {
         minSpiceLevel: z.number().int().min(0).max(5).optional(),
         maxSpiceLevel: z.number().int().min(0).max(5).optional(),
         maxPrepMinutes: z.number().int().positive().optional(),
+        maxEtaMinutes: z.number().int().positive().max(240).optional().describe("Maximum total delivery ETA in minutes (prep time + deterministic distance travel time)"),
+        lat: z.number().min(-90).max(90).optional().describe("Optional user latitude for ETA calculation"),
+        lng: z.number().min(-180).max(180).optional().describe("Optional user longitude for ETA calculation"),
         minProtein: z.number().nonnegative().max(300).optional(),
         maxCalories: z.number().positive().max(5000).optional(),
         sortBy: z.enum(["rating", "price_asc", "price_desc", "protein_desc", "calories_asc", "prep_asc"]).optional(),
