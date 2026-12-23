@@ -467,6 +467,9 @@ export default function HomePage() {
                 <Link href="/security">
                   <Button variant="secondary" size="sm">View security settings</Button>
                 </Link>
+                <Link href="/architecture">
+                  <Button variant="ghost" size="sm">Architecture diagram →</Button>
+                </Link>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

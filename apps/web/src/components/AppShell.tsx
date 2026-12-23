@@ -281,6 +281,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link href="/restaurants" className="hover:text-foreground">Restaurants &amp; Dishes</Link>
               <Link href="/recommendations" className="hover:text-foreground">For You</Link>
               <Link href="/groups" className="hover:text-foreground">Group Orders</Link>
+              <Link href="/architecture" className="hover:text-foreground">Architecture Diagram</Link>
             </div>
           </div>
           <div className="space-y-2">
