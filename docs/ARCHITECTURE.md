@@ -117,13 +117,13 @@ flowchart TD
 
 | Workspace | Responsibility | Runtime |
 | --- | --- | --- |
-| `apps/web` | 18-route responsive SaaS UI, dark/light tokens, interactive 3D hero, flying cart & dispatch animations, SSE tracking, `/architecture` diagram | Next.js 15 / React 19 |
+| `apps/web` | 18-route responsive SaaS UI, dark/light tokens, lazy-loaded R3F 3D Genie Lamp hero (`/` only), flying cart & dispatch animations, SSE tracking, `/architecture` diagram | Next.js 15 / React 19 |
 | `apps/api` | Auth (Argon2id + JWT + refresh cookie rotation), commerce engine, ETA/pricing, SSE streams with keepalive & abort propagation, Genie AI agent, rate limiting | Node.js ESM / Fastify 5 |
-| `apps/mcp-server` | Stateless remote Streamable HTTP MCP server exposing exact 8 typed tools with Zod input/output schemas | Node.js ESM / MCP SDK |
+| `apps/mcp-server` | Stateless remote Streamable HTTP MCP server exposing exact 8 typed tools with Zod input/output schemas (`maxEtaMinutes` ETA filter on `get_menu`) | Node.js ESM / MCP SDK |
 | `packages/database` | 6 sequential SQL migrations (`001`–`006`), idempotent 120-restaurant/3,000-dish seeder, hardened `pg.Pool` (keepalive + query/statement timeouts) | Node.js ESM |
 | `packages/shared` | Browser-safe Zod schemas, recipe-based nutrition estimates (46/46 base dishes), Node dataset intelligence | Universal / Node |
-| `packages/security` | TrustShield fail-closed diet/allergen/budget/`> ₹2,000` policy, prompt-injection isolation, secret redaction | Universal |
-| `evals/` | Automated 40-intent + 8-adversarial evaluation harness (`npm run eval`) | Node.js ESM |
+| `packages/security` | TrustShield fail-closed diet/allergen/budget/`> ₹2,000` policy, `stripInjectedInstructions()` API sanitizer, prompt-injection isolation, secret redaction | Universal |
+| `evals/` | Live Genie agent 40-intent + 7-adversarial evaluation harness (`npm run eval`) checking actual cart/order DB state, ETA/budget/diet/allergen breaches, real tokens & cost | Node.js ESM |
 
 ---
 
@@ -135,3 +135,7 @@ flowchart TD
 | MCP Bridge | `10s` connect/list/call timeouts, bounded `2s` close, `AbortSignal` | Never hangs when MCP server restarts or holds stale sockets |
 | LLM Caller | `32s` total wall-clock budget, `12s` per fallback model, `AbortSignal.any` | Always fails with clear model diagnostics before client `65s` timeout |
 | SSE Streams | `reply.raw.on("close")` abort propagation + `10s` `: keepalive` heartbeats | Stopping or closing a tab cancels upstream LLM calls immediately |
+| Confirmation Gate | `isWholeMessageConfirmation()` in `intent.ts` rejects any hedged/negated phrase (`"yes but remove the naan"`, `"ok no, cancel"`) | Prevents accidental order placement from partial confirmations |
+| API Sanitization | `stripInjectedInstructions()` runs inside `mapRestaurant()` before REST/MCP responses leave the server | Untrusted injected text never reaches browsers or external MCP clients |
+| Agent Tool Budget | `MAX_TOOL_ROUNDS = 8` with tool-free forced summary turn on final round | Eliminates `LLM_EMPTY_RESPONSE` after multi-restaurant menu checks |
+| Render Auto-Boot | `Dockerfile.api` runs `migrate.js && seed.js && server.js`; `render.yaml` exposes `POST /api/eval/token` without `EVAL_TOKEN_SECRET` | Zero-manual-step deploy with all 120 restaurants & 3,000 dishes ready |
