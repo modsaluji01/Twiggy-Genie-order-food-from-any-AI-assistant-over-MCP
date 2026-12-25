@@ -10,7 +10,7 @@ import { ORDER_LIFECYCLE, cn, formatInr } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
 import { OrderRouteTracker } from "@/components/OrderRouteTracker";
-import { useOrderCountdown } from "@/components/OrderPickupQrPanel";
+import { useOrderCountdown } from "@/lib/useOrderCountdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
