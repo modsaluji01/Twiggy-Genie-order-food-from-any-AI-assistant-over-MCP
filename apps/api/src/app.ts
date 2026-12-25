@@ -1,9 +1,10 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import type { DatabaseClient } from "@twiggy/database";
+import { createPgDatabase, type DatabaseClient } from "@twiggy/database";
 import { HealthResponseSchema } from "@twiggy/shared";
-import type { AppConfig } from "./config.js";
+import { loadConfig, type AppConfig } from "./config.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCommerceRoutes } from "./routes/commerce.js";
 import { registerAgentRoutes } from "./routes/agent.js";
@@ -104,4 +105,49 @@ export async function buildApp(
   }
 
   return app;
+}
+
+let serverlessAppPromise: Promise<FastifyInstance> | null = null;
+
+async function getServerlessApp(): Promise<FastifyInstance> {
+  if (!serverlessAppPromise) {
+    serverlessAppPromise = (async () => {
+      const config = loadConfig();
+
+      if (config.ephemeralJwtSecretUsed) {
+        console.warn(
+          "[twiggy-api] JWT_SECRET not set; using an ephemeral in-memory secret for development. Tokens reset on restart.",
+        );
+      }
+
+      const db = config.databaseUrl ? createPgDatabase(config.databaseUrl) : undefined;
+      if (!db) {
+        console.warn(
+          "[twiggy-api] DATABASE_URL not set; starting with /health only (auth routes require PostgreSQL).",
+        );
+      }
+
+      if (!config.llm.configured) {
+        console.warn(
+          `[twiggy-api] LLM provider "${config.llm.provider}" is NOT configured (LLM_API_KEY missing). /api/agent/chat will return transparent 503 errors until configured.`,
+        );
+      }
+
+      return buildApp(config, db);
+    })().catch((error) => {
+      serverlessAppPromise = null;
+      throw error;
+    });
+  }
+
+  return serverlessAppPromise;
+}
+
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const app = await getServerlessApp();
+  await app.ready();
+  app.server.emit("request", req, res);
 }
