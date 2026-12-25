@@ -42,6 +42,10 @@ import { useOrderEffects } from "@/components/OrderEffectsProvider";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
+import {
+  derivePickupCode,
+  useOrderCountdown,
+} from "@/components/OrderPickupQrPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -96,13 +100,159 @@ function FormattedMessageText({ text }: { text: string }) {
   );
 }
 
+function prepareTextForSpeech(text: string, lang: "en-IN" | "hi-IN"): string {
+  return text
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/[*_`#>~]+/g, "")
+    .replace(/₹\s*(\d[\d,]*)/g, lang === "hi-IN" ? "$1 rupaye" : "$1 rupees")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 420);
+}
+
+function ChatLiveOrderCard({
+  order,
+  sending,
+  token,
+  onOrderUpdated,
+  onCancelInChat,
+  pushToast,
+}: {
+  order: OrderView;
+  sending: boolean;
+  token: string | null;
+  onOrderUpdated: (updated: OrderView) => void;
+  onCancelInChat: (orderId: string) => void;
+  pushToast: (t: { tone: "success" | "error" | "info"; title: string; description?: string }) => void;
+}) {
+  const countdown = useOrderCountdown(order);
+  const pickupCode = derivePickupCode(order.id);
+  const [scanning, setScanning] = useState(false);
+
+  const canScan =
+    order.status === "PLACED" ||
+    order.status === "ACCEPTED" ||
+    order.status === "PREPARING";
+  const isLive = order.status !== "DELIVERED" && order.status !== "CANCELLED";
+
+  const handleScanQr = async () => {
+    if (!token || scanning) return;
+    setScanning(true);
+    try {
+      const res = await apiRequest<{ order: OrderView }>(`/api/orders/${order.id}/scan-dispatch`, {
+        method: "POST",
+        token,
+        body: { pickupCode },
+      });
+      onOrderUpdated(res.order);
+      pushToast({
+        tone: "success",
+        title: "QR Verified — Rider nikal gaya!",
+        description: `${pickupCode} scanned. Live countdown running.`,
+      });
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: "Scan failed",
+        description: err instanceof Error ? err.message : "Could not dispatch order.",
+      });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  return (
+    <Card className="w-full max-w-md border-lime-accent/45 bg-lime-soft/60 shadow-lg">
+      <CardContent className="space-y-3 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-lime-accent">
+              <PackageCheck className="h-3.5 w-3.5" />
+              {order.status === "OUT_FOR_DELIVERY" ? "Rider Nikal Gaya" : "Order Update"}
+              {isLive ? (
+                <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  LIVE
+                </span>
+              ) : null}
+            </p>
+            <p className="mt-1 truncate text-sm font-semibold text-foreground">
+              {order.restaurant.name}
+            </p>
+            <p className="font-mono text-[10px] text-muted">
+              Pickup Code: <span className="text-lime-accent">{pickupCode}</span>
+            </p>
+          </div>
+
+          <div className="text-right">
+            <Badge
+              variant={
+                order.status === "CANCELLED"
+                  ? "danger"
+                  : order.status === "DELIVERED"
+                    ? "success"
+                    : "default"
+              }
+            >
+              {order.status}
+            </Badge>
+            <p className="mt-1.5 font-mono text-base font-bold leading-none text-lime-accent">
+              {countdown.label}
+            </p>
+            <p className="mt-0.5 text-[9px] text-muted">{countdown.sub}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+          <span className="font-semibold text-foreground">
+            {formatInr(order.charges.totalAmount)}
+          </span>
+          {order.etaMinutes ? (
+            <span className="inline-flex items-center gap-1">
+              <Clock className="h-3 w-3 text-lime-accent" />
+              Total ETA {order.etaMinutes} min
+            </span>
+          ) : null}
+          <span>{order.items.length} item(s)</span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/orders/${order.id}`}>
+            <Button size="sm">Track Full Map →</Button>
+          </Link>
+          {canScan ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={scanning}
+              onClick={() => void handleScanQr()}
+            >
+              {scanning ? "Scanning..." : "Scan QR · Rider Nikal Gaya"}
+            </Button>
+          ) : null}
+          {order.status === "PLACED" || order.status === "ACCEPTED" ? (
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={sending}
+              onClick={() => onCancelInChat(order.id)}
+            >
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 const FOLLOW_UP_SUGGESTIONS = [
   "Find spicy vegetarian food under ₹300",
   "Kuch spicy khana hai",
   "300 ke andar veg food dikhao",
+  "Mera order kahan hai? Kitna time bacha hai?",
   "Show my cart",
   "Preview my order",
-  "Track my order",
   "Make it less spicy",
 ] as const;
 
@@ -133,25 +283,145 @@ function GenieChatContent() {
   const [sending, setSending] = useState(false);
   const [checkingProvider, setCheckingProvider] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voicePaused, setVoicePaused] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [autoSendVoice, setAutoSendVoice] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [ttsPaused, setTtsPaused] = useState(false);
   const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN">("en-IN");
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const ttsStateRef = useRef<{ fullText: string; baseOffset: number; lastCharIndex: number }>({
+    fullText: "",
+    baseOffset: 0,
+    lastCharIndex: 0,
+  });
+  const ttsManualPauseRef = useRef(false);
+  const inputValueRef = useRef(input);
+  useEffect(() => {
+    inputValueRef.current = input;
+  }, [input]);
+
+  const stopSpeaking = useCallback(() => {
+    ttsManualPauseRef.current = false;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    ttsStateRef.current = { fullText: "", baseOffset: 0, lastCharIndex: 0 };
+    setSpeaking(false);
+    setTtsPaused(false);
+  }, []);
+
+  const startUtteranceFrom = useCallback(
+    (fullText: string, offset: number) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      // Snap back slightly to word boundary so resumed speech never cuts mid-word
+      let safeOffset = Math.max(0, Math.min(offset, fullText.length));
+      while (safeOffset > 0 && fullText[safeOffset - 1] !== " " && fullText[safeOffset] !== " ") {
+        safeOffset -= 1;
+      }
+      const slice = fullText.slice(safeOffset).trimStart();
+      if (!slice) {
+        stopSpeaking();
+        return;
+      }
+      const actualBase = fullText.length - slice.length;
+      ttsStateRef.current = {
+        fullText,
+        baseOffset: actualBase,
+        lastCharIndex: actualBase,
+      };
+      ttsManualPauseRef.current = false;
+
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(slice);
+      utterance.lang = voiceLang;
+      utterance.rate = 1.02;
+      const voices = window.speechSynthesis.getVoices();
+      const match =
+        voices.find((v) => v.lang.toLowerCase() === voiceLang.toLowerCase()) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith(voiceLang.slice(0, 2).toLowerCase()));
+      if (match) utterance.voice = match;
+
+      utterance.onstart = () => {
+        setSpeaking(true);
+        setTtsPaused(false);
+      };
+      utterance.onboundary = (event) => {
+        if (typeof event.charIndex === "number" && event.charIndex >= 0) {
+          ttsStateRef.current.lastCharIndex = actualBase + event.charIndex;
+        }
+      };
+      utterance.onend = () => {
+        if (ttsManualPauseRef.current) return;
+        setSpeaking(false);
+        setTtsPaused(false);
+        ttsStateRef.current = { fullText: "", baseOffset: 0, lastCharIndex: 0 };
+      };
+      utterance.onerror = () => {
+        if (ttsManualPauseRef.current) return;
+        setSpeaking(false);
+        setTtsPaused(false);
+      };
+      window.speechSynthesis.speak(utterance);
+    },
+    [voiceLang, stopSpeaking],
+  );
+
+  const pauseSpeaking = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    ttsManualPauseRef.current = true;
+    try {
+      window.speechSynthesis.pause();
+    } catch {
+      // fallback handled by resumeSpeaking via lastCharIndex
+    }
+    setTtsPaused(true);
+    setSpeaking(true);
+  }, []);
+
+  const resumeSpeaking = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    ttsManualPauseRef.current = false;
+    const saved = ttsStateRef.current;
+    // Prefer native resume when browser kept the paused utterance; fallback to exact charIndex slice
+    if (window.speechSynthesis.paused && window.speechSynthesis.speaking) {
+      window.speechSynthesis.resume();
+      setTtsPaused(false);
+      setSpeaking(true);
+      return;
+    }
+    if (saved.fullText && saved.lastCharIndex < saved.fullText.length) {
+      startUtteranceFrom(saved.fullText, saved.lastCharIndex);
+    } else {
+      stopSpeaking();
+    }
+  }, [startUtteranceFrom, stopSpeaking]);
 
   const speakText = useCallback(
     (text: string) => {
-      if (!ttsEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = voiceLang;
-      window.speechSynthesis.speak(utterance);
+      if (!ttsEnabled) return;
+      const clean = prepareTextForSpeech(text, voiceLang);
+      if (!clean) return;
+      startUtteranceFrom(clean, 0);
     },
-    [ttsEnabled, voiceLang],
+    [ttsEnabled, voiceLang, startUtteranceFrom],
   );
 
-  const startVoiceInput = () => {
+  const toggleVoiceInput = () => {
     if (typeof window === "undefined") return;
+    if (listening) {
+      // Pause listening WITHOUT clearing captured text — tapping Resume continues from here
+      recognitionRef.current?.stop();
+      setListening(false);
+      setVoicePaused(true);
+      setInterimTranscript("");
+      return;
+    }
+
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
         .SpeechRecognition ??
@@ -161,7 +431,7 @@ function GenieChatContent() {
       pushToast({
         tone: "info",
         title: "Voice input unavailable",
-        description: "Your browser does not support Web Speech API. Please type your message instead.",
+        description: "Use Chrome or Edge for accurate EN-IN / HI-IN voice ordering.",
       });
       return;
     }
@@ -169,26 +439,102 @@ function GenieChatContent() {
     const recognition = new SpeechRec() as {
       lang: string;
       interimResults: boolean;
+      continuous: boolean;
       maxAlternatives: number;
       start: () => void;
-      onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: () => void;
+      stop: () => void;
+      onresult: (event: {
+        resultIndex: number;
+        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+      }) => void;
+      onerror: (event: { error?: string }) => void;
       onend: () => void;
     };
     recognition.lang = voiceLang;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
+    recognition.continuous = true;
     recognition.maxAlternatives = 1;
+    recognitionRef.current = recognition;
+
+    // Preserve whatever is already in the box so resumed speech appends cleanly!
+    const basePrefix = inputValueRef.current.trim();
+    let sessionFinal = "";
+    let manualPaused = false;
+    const prevStop = recognition.stop.bind(recognition);
+    recognition.stop = () => {
+      manualPaused = true;
+      prevStop();
+    };
+
+    setInterimTranscript("");
+    setVoicePaused(false);
     setListening(true);
+
     recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript ?? "";
-      if (transcript) setInput(transcript);
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const text = res?.[0]?.transcript ?? "";
+        if (res?.isFinal) sessionFinal += `${text} `;
+        else interim += text;
+      }
+      const combined = [basePrefix, sessionFinal.trim(), interim.trim()]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      setInterimTranscript(combined);
+      if (sessionFinal.trim()) {
+        const nextVal = [basePrefix, sessionFinal.trim()].filter(Boolean).join(" ").trim();
+        setInput(nextVal);
+      }
     };
-    recognition.onerror = () => {
+
+    recognition.onerror = (event) => {
       setListening(false);
-      pushToast({ tone: "error", title: "Voice capture failed" });
+      setInterimTranscript("");
+      const code = event?.error ?? "unknown";
+      const message =
+        code === "not-allowed"
+          ? "Microphone permission denied. Allow mic access in browser settings."
+          : code === "no-speech"
+            ? "No speech detected — tap Resume mic to keep speaking."
+            : code === "audio-capture"
+              ? "No microphone detected on this device."
+              : code === "network"
+                ? "Speech recognition network error. Check internet connection."
+                : "Could not capture voice. Please try again.";
+      if (code !== "aborted") {
+        setVoicePaused(Boolean(inputValueRef.current.trim()));
+        pushToast({ tone: "error", title: "Voice input paused", description: message });
+      }
     };
-    recognition.onend = () => setListening(false);
-    recognition.start();
+
+    recognition.onend = () => {
+      setListening(false);
+      setInterimTranscript("");
+      recognitionRef.current = null;
+      const merged = [basePrefix, sessionFinal.trim()].filter(Boolean).join(" ").trim();
+      if (merged) {
+        setInput(merged);
+      }
+      if (manualPaused) {
+        setVoicePaused(Boolean(merged));
+        return;
+      }
+      if (merged && autoSendVoice && !inFlightRef.current) {
+        setVoicePaused(false);
+        void sendMessage(merged);
+      } else if (merged) {
+        setVoicePaused(true);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      pushToast({ tone: "error", title: "Microphone busy", description: "Try tapping the mic again." });
+    }
   };
 
   const loadConversations = useCallback(async () => {
@@ -705,67 +1051,20 @@ function GenieChatContent() {
                   </div>
                 ) : null}
 
-                {/* Live clickable Order Status Card returned by place_order / track_order / cancel_order */}
+                {/* Live clickable Order Status Card with real MM:SS countdown & QR pickup scan */}
                 {msg.role === "assistant" && msg.order ? (
-                  <Card className="w-full max-w-md border-lime-accent/40 bg-lime-soft/60">
-                    <CardContent className="space-y-3 p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-lime-accent">
-                            <PackageCheck className="h-3.5 w-3.5" /> Order Update
-                            {msg.order.status !== "DELIVERED" && msg.order.status !== "CANCELLED" ? (
-                              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                                LIVE
-                              </span>
-                            ) : null}
-                          </p>
-                          <p className="mt-1 text-sm font-semibold text-foreground">
-                            {msg.order.restaurant.name}
-                          </p>
-                          <p className="font-mono text-[10px] text-muted">{msg.order.id}</p>
-                        </div>
-                        <Badge
-                          variant={
-                            msg.order.status === "CANCELLED"
-                              ? "danger"
-                              : msg.order.status === "DELIVERED"
-                                ? "success"
-                                : "default"
-                          }
-                        >
-                          {msg.order.status}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-                        <span className="font-semibold text-foreground">
-                          {formatInr(msg.order.charges.totalAmount)}
-                        </span>
-                        {msg.order.etaMinutes ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3 text-lime-accent" />
-                            ETA {msg.order.etaMinutes} min
-                          </span>
-                        ) : null}
-                        <span>{msg.order.items.length} item(s)</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Link href={`/orders/${msg.order.id}`}>
-                          <Button size="sm">Track Live →</Button>
-                        </Link>
-                        {(msg.order.status === "PLACED" || msg.order.status === "ACCEPTED") ? (
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            disabled={sending}
-                            onClick={() => void sendMessage(`Cancel my order ${msg.order!.id}`)}
-                          >
-                            Cancel in chat
-                          </Button>
-                        ) : null}
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <ChatLiveOrderCard
+                    order={msg.order}
+                    sending={sending}
+                    token={token}
+                    pushToast={pushToast}
+                    onOrderUpdated={(updated) => {
+                      setMessages((prev) =>
+                        prev.map((m) => (m.order?.id === updated.id ? { ...m, order: updated } : m)),
+                      );
+                    }}
+                    onCancelInChat={(orderId) => void sendMessage(`Cancel my order ${orderId}`)}
+                  />
                 ) : null}
 
                 {msg.toolTraces && msg.toolTraces.length > 0 ? (
@@ -890,21 +1189,109 @@ function GenieChatContent() {
             ))}
           </div>
 
+          {/* Live voice waveform, pause & resume bar (TTS + STT continue from exact spot!) */}
+          {listening || voicePaused || speaking ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-lime-accent/30 bg-lime-soft/45 px-5 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex items-center gap-0.5" aria-hidden="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span
+                      key={i}
+                      style={{ animationDelay: `${i * 120}ms` }}
+                      className={`h-3.5 w-1 rounded-full bg-lime-accent ${
+                        (listening && !voicePaused) || (speaking && !ttsPaused)
+                          ? "animate-pulse"
+                          : "opacity-35"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="truncate font-medium text-foreground">
+                  {listening
+                    ? interimTranscript || input || `Listening (${voiceLang})... speak now`
+                    : speaking
+                      ? ttsPaused
+                        ? "Voice paused — tap Resume to continue from here"
+                        : "Genie is speaking aloud..."
+                      : "Mic paused — tap Resume mic to keep speaking"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {speaking ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={ttsPaused ? resumeSpeaking : pauseSpeaking}
+                    >
+                      {ttsPaused ? "Resume" : "Pause"}
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={stopSpeaking}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant={listening ? "danger" : "secondary"}
+                      size="sm"
+                      onClick={toggleVoiceInput}
+                    >
+                      {listening ? "Pause mic" : "Resume mic"}
+                    </Button>
+                    {voicePaused && !listening ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setVoicePaused(false);
+                          setInput("");
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            </div>
+          ) : null}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (listening) {
+                recognitionRef.current?.stop();
+                setListening(false);
+              }
+              setVoicePaused(false);
               void sendMessage();
             }}
             className="flex flex-wrap items-center gap-2 p-4"
           >
             <Button
               type="button"
-              variant={listening ? "danger" : "secondary"}
+              variant={listening ? "danger" : voicePaused ? "default" : "secondary"}
               size="icon"
-              onClick={startVoiceInput}
-              aria-label={listening ? "Listening for voice input" : "Start voice ordering"}
+              onClick={toggleVoiceInput}
+              aria-label={
+                listening
+                  ? "Pause voice input"
+                  : voicePaused
+                    ? "Resume voice input"
+                    : "Start voice ordering"
+              }
               aria-pressed={listening}
-              title={`Voice input (${voiceLang})`}
+              title={
+                listening
+                  ? "Pause mic (keeps your words)"
+                  : voicePaused
+                    ? "Resume mic from where you paused"
+                    : `Voice input (${voiceLang})`
+              }
             >
               {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </Button>
@@ -912,10 +1299,13 @@ function GenieChatContent() {
               type="button"
               variant={ttsEnabled ? "default" : "ghost"}
               size="icon"
-              onClick={() => setTtsEnabled((v) => !v)}
+              onClick={() => {
+                if (ttsEnabled) stopSpeaking();
+                setTtsEnabled((v) => !v);
+              }}
               aria-label="Toggle text-to-speech replies"
               aria-pressed={ttsEnabled}
-              title="Read Genie replies aloud"
+              title="Read Genie replies aloud (clean Indian voice)"
             >
               {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
             </Button>
@@ -928,10 +1318,22 @@ function GenieChatContent() {
               <option value="en-IN">EN-IN</option>
               <option value="hi-IN">HI-IN</option>
             </select>
+            <label
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 text-[11px] text-muted hover:text-foreground"
+              title="Automatically send voice transcript when you finish speaking"
+            >
+              <input
+                type="checkbox"
+                checked={autoSendVoice}
+                onChange={(e) => setAutoSendVoice(e.target.checked)}
+                className="h-3.5 w-3.5 accent-lime-accent"
+              />
+              Auto-send
+            </label>
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask in English or Hinglish (e.g. '300 ke andar veg food dikhao')..."
+              placeholder="Ask in English or Hinglish (e.g. 'Mera order kahan hai? Kitna time bacha?')..."
               aria-label="Chat message"
               disabled={sending}
               className="min-w-[200px] flex-1"

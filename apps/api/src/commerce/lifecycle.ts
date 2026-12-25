@@ -65,3 +65,13 @@ export function statusTimestampColumn(status: OrderStatus): string | null {
       return null;
   }
 }
+
+/**
+ * Deterministic 6-character alphanumeric pickup verification code derived from order UUID.
+ * Shared across API verification, order tracking QR panel, and Genie chat context.
+ */
+export function deriveOrderPickupCode(orderId: string): string {
+  const clean = orderId.replace(/[^a-f0-9]/gi, "").toUpperCase();
+  const code = clean.slice(-6).padStart(6, "0");
+  return `TWG-${code}`;
+}

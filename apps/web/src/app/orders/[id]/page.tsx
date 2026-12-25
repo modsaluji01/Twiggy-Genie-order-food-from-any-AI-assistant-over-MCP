@@ -9,6 +9,7 @@ import { apiRequest, subscribeOrderStream, type OrderView } from "@/lib/api";
 import { ORDER_LIFECYCLE, cn, formatInr } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
+import { OrderPickupQrPanel } from "@/components/OrderPickupQrPanel";
 import { OrderRouteTracker } from "@/components/OrderRouteTracker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,6 +76,32 @@ export default function OrderTrackingPage() {
         tone: "error",
         title: "Cannot advance",
         description: err instanceof Error ? err.message : "Transition rejected.",
+      });
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleScanDispatch = async (pickupCode: string) => {
+    if (!token || !order) return;
+    setActing(true);
+    try {
+      const res = await apiRequest<{ order: OrderView }>(`/api/orders/${order.id}/scan-dispatch`, {
+        method: "POST",
+        token,
+        body: { pickupCode },
+      });
+      setOrder(res.order);
+      pushToast({
+        tone: "success",
+        title: "QR Scanned — Rider nikal gaya!",
+        description: `Verified ${pickupCode}. Live ETA countdown updated.`,
+      });
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: "QR verification failed",
+        description: err instanceof Error ? err.message : "Invalid pickup code.",
       });
     } finally {
       setActing(false);
@@ -206,6 +233,14 @@ export default function OrderTrackingPage() {
                   restaurantName={order.restaurant.name}
                   etaMinutes={order.etaMinutes}
                   distanceKm={order.deliveryDistanceKm}
+                />
+
+                {/* Real pickup QR verification + ticking MM:SS countdown + simulated courier */}
+                <OrderPickupQrPanel
+                  order={order}
+                  busy={acting}
+                  onScanDispatch={handleScanDispatch}
+                  onMarkDelivered={handleAdvance}
                 />
 
                 {/* Lifecycle stepper */}

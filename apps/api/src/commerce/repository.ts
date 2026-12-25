@@ -47,6 +47,7 @@ import { calculateEta } from "./eta.js";
 import {
   assertValidTransition,
   canCancelOrder,
+  deriveOrderPickupCode,
   getNextLifecycleStatus,
   statusTimestampColumn,
 } from "./lifecycle.js";
@@ -1278,6 +1279,87 @@ export async function advanceOwnedOrder(
     });
 
     return hydrateOrderView(tx, updated);
+  });
+}
+
+export async function scanDispatchOwnedOrder(
+  db: DatabaseClient,
+  userId: string,
+  orderId: string,
+  pickupCode: string,
+  note?: string,
+  ipAddress?: string,
+): Promise<OrderView> {
+  return db.transaction(async (tx) => {
+    const order = await loadOwnedOrderRow(tx, userId, orderId, true);
+    const expectedCode = deriveOrderPickupCode(order.id);
+    if (pickupCode.trim().toUpperCase() !== expectedCode) {
+      throw new HttpError(
+        400,
+        "INVALID_PICKUP_CODE",
+        `Pickup QR code did not match this order. Expected format TWG-XXXXXX.`,
+      );
+    }
+
+    if (order.status === "OUT_FOR_DELIVERY" || order.status === "DELIVERED" || order.status === "CANCELLED") {
+      throw new HttpError(
+        409,
+        "INVALID_ORDER_TRANSITION",
+        `Cannot dispatch order from status ${order.status}.`,
+      );
+    }
+
+    const stepsToOut: Array<{ from: OrderStatus; to: OrderStatus; eventNote: string }> = [];
+    if (order.status === "PLACED") {
+      stepsToOut.push(
+        { from: "PLACED", to: "ACCEPTED", eventNote: "Kitchen accepted order" },
+        { from: "ACCEPTED", to: "PREPARING", eventNote: "Food prepared & sealed for pickup" },
+        { from: "PREPARING", to: "OUT_FOR_DELIVERY", eventNote: note ?? `Rider scanned pickup QR (${expectedCode}) — rider nikal gaya!` },
+      );
+    } else if (order.status === "ACCEPTED") {
+      stepsToOut.push(
+        { from: "ACCEPTED", to: "PREPARING", eventNote: "Food prepared & sealed for pickup" },
+        { from: "PREPARING", to: "OUT_FOR_DELIVERY", eventNote: note ?? `Rider scanned pickup QR (${expectedCode}) — rider nikal gaya!` },
+      );
+    } else if (order.status === "PREPARING") {
+      stepsToOut.push({
+        from: "PREPARING",
+        to: "OUT_FOR_DELIVERY",
+        eventNote: note ?? `Rider scanned pickup QR (${expectedCode}) — rider nikal gaya!`,
+      });
+    }
+
+    let currentRow = order;
+    for (const step of stepsToOut) {
+      assertValidTransition(currentRow.status, step.to);
+      const tsCol = statusTimestampColumn(step.to);
+      const res = tsCol
+        ? await tx.query<OrderRow>(
+            `UPDATE orders SET status = $2, ${tsCol} = NOW() WHERE id = $1 AND user_id = $3 RETURNING *`,
+            [order.id, step.to, userId],
+          )
+        : await tx.query<OrderRow>(
+            `UPDATE orders SET status = $2 WHERE id = $1 AND user_id = $3 RETURNING *`,
+            [order.id, step.to, userId],
+          );
+      if (!res.rows[0]) throw new Error("Failed to transition order during pickup scan.");
+      currentRow = res.rows[0];
+      await tx.query(
+        `INSERT INTO order_events (order_id, from_status, to_status, actor_user_id, note) VALUES ($1, $2, $3, $4, $5)`,
+        [order.id, step.from, step.to, userId, step.eventNote],
+      );
+    }
+
+    await writeAuditLog(tx, {
+      userId,
+      action: "order.pickup_qr_scanned",
+      resourceType: "order",
+      resourceId: order.id,
+      metadata: { from: order.status, to: currentRow.status, codeMatched: true },
+      ipAddress: ipAddress ?? null,
+    });
+
+    return hydrateOrderView(tx, currentRow);
   });
 }
 

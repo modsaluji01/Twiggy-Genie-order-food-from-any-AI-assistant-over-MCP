@@ -548,4 +548,72 @@ describe("Phase 3: Commerce engine, ETA, cart, orders & lifecycle", () => {
     assert.equal(cancel.json().order.status, "CANCELLED");
     assert.equal(cancel.json().order.cancellationReason, "Ordered by mistake");
   });
+
+  it("verifies pickup QR scan-dispatch code, transitions cleanly to OUT_FOR_DELIVERY, and blocks replay/cross-user", async () => {
+    await app.inject({
+      method: "POST",
+      url: "/api/cart/items",
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: { dishId: otherRestaurantDishId, quantity: 1 },
+    });
+    const previewRes = await app.inject({
+      method: "POST",
+      url: "/api/orders/preview",
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: {},
+    });
+    const confirmationId = previewRes.json().preview.confirmationId;
+    const orderRes = await app.inject({
+      method: "POST",
+      url: "/api/orders/confirm",
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: { confirmationId },
+    });
+    const orderId = String(orderRes.json().order.id);
+    const expectedCode = `TWG-${orderId.replace(/[^a-f0-9]/gi, "").toUpperCase().slice(-6).padStart(6, "0")}`;
+
+    // Wrong code rejected with 400
+    const badCode = await app.inject({
+      method: "POST",
+      url: `/api/orders/${orderId}/scan-dispatch`,
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: { pickupCode: "TWG-000000" },
+    });
+    assert.equal(badCode.statusCode, 400);
+    assert.equal(badCode.json().error, "INVALID_PICKUP_CODE");
+
+    // Cross-user rejected with 403
+    const crossUser = await app.inject({
+      method: "POST",
+      url: `/api/orders/${orderId}/scan-dispatch`,
+      headers: { authorization: `Bearer ${userAToken}` },
+      payload: { pickupCode: expectedCode },
+    });
+    assert.equal(crossUser.statusCode, 403);
+
+    // Valid code transitions PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY with real event log
+    const scanOk = await app.inject({
+      method: "POST",
+      url: `/api/orders/${orderId}/scan-dispatch`,
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: { pickupCode: expectedCode },
+    });
+    assert.equal(scanOk.statusCode, 200);
+    assert.equal(scanOk.json().order.status, "OUT_FOR_DELIVERY");
+    assert.ok(scanOk.json().order.events.length >= 4);
+    assert.ok(
+      scanOk.json().order.events.some((e: { toStatus: string; note: string }) =>
+        e.toStatus === "OUT_FOR_DELIVERY" && e.note.includes("QR"),
+      ),
+    );
+
+    // Duplicate scan rejected with 409
+    const duplicate = await app.inject({
+      method: "POST",
+      url: `/api/orders/${orderId}/scan-dispatch`,
+      headers: { authorization: `Bearer ${userBToken}` },
+      payload: { pickupCode: expectedCode },
+    });
+    assert.equal(duplicate.statusCode, 409);
+  });
 });

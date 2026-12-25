@@ -35,6 +35,7 @@ import {
   previewOrderFromCart,
   queryDishes,
   removeCartItem,
+  scanDispatchOwnedOrder,
   updateCartItemQuantity,
 } from "../commerce/repository.js";
 import { recordSecurityEvent } from "../commerce/trustshield.js";
@@ -335,6 +336,28 @@ export async function registerCommerceRoutes(
       userId,
       params.id,
       body.targetStatus,
+      body.note,
+      request.ip,
+    );
+    return reply.code(200).send({ order });
+  });
+
+  app.post("/api/orders/:id/scan-dispatch", { preHandler: [requireAuth] }, async (request, reply) => {
+    const userId = requireUserId(request, reply);
+    if (!userId) return;
+    const params = parseOrThrow(UUID_ID_PARAM_SCHEMA, request.params);
+    const body = parseOrThrow(
+      z.object({
+        pickupCode: z.string().trim().min(4).max(32),
+        note: z.string().trim().max(240).optional(),
+      }),
+      request.body,
+    );
+    const order = await scanDispatchOwnedOrder(
+      db,
+      userId,
+      params.id,
+      body.pickupCode,
       body.note,
       request.ip,
     );

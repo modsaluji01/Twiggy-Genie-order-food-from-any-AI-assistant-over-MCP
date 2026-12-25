@@ -22,6 +22,7 @@ import {
   updateCartItemQuantity,
 } from "../commerce/repository.js";
 import { getUserPreferenceMemory } from "../commerce/features.js";
+import { deriveOrderPickupCode } from "../commerce/lifecycle.js";
 import type { LlmToolDefinition } from "./llm.js";
 import {
   TRUSTSHIELD_HIGH_VALUE_THRESHOLD_INR,
@@ -323,14 +324,38 @@ function buildSystemPrompt(params: {
 
   if (recentOrders.length > 0) {
     lines.push(
-      `RECENT ORDERS (use these exact UUIDs for track_order / cancel_order): ${JSON.stringify(
-        recentOrders.map((o) => ({
-          orderId: o.id,
-          restaurant: o.restaurant.name,
-          status: o.status,
-          total: o.charges.totalAmount,
-          etaMinutes: o.etaMinutes,
-        })),
+      `RECENT ORDERS (use these exact real values for track_order / cancel_order / ETA questions — never invent times or statuses!): ${JSON.stringify(
+        recentOrders.map((o) => {
+          const createdMs = Date.parse(o.createdAt);
+          const elapsedMinutes = Number.isFinite(createdMs)
+            ? Math.max(0, Math.floor((Date.now() - createdMs) / 60_000))
+            : 0;
+          const isDone = o.status === "DELIVERED" || o.status === "CANCELLED";
+          const remainingMinutes = isDone
+            ? 0
+            : Math.max(0, (o.etaMinutes ?? 0) - elapsedMinutes);
+          const statusMeaning =
+            o.status === "OUT_FOR_DELIVERY"
+              ? "Rider scanned pickup QR and left the restaurant (rider nikal gaya)"
+              : o.status === "PREPARING"
+                ? "Kitchen is preparing and packing the food"
+                : o.status === "ACCEPTED"
+                  ? "Restaurant accepted the order"
+                  : o.status === "PLACED"
+                    ? "Order placed, awaiting kitchen acceptance"
+                    : o.status;
+          return {
+            orderId: o.id,
+            pickupCode: deriveOrderPickupCode(o.id),
+            restaurant: o.restaurant.name,
+            status: o.status,
+            statusMeaning,
+            total: o.charges.totalAmount,
+            etaMinutes: o.etaMinutes,
+            elapsedMinutes,
+            remainingMinutes,
+          };
+        }),
       )}`,
     );
   } else {
