@@ -158,12 +158,20 @@ export default function HomePage() {
   return (
     <AppShell>
       {/* Hero Section with Floating 3D Scene & AI Search */}
-      <section className="relative grid items-center gap-10 pb-14 pt-6 lg:grid-cols-[1.18fr_0.82fr] lg:pb-20 lg:pt-10">
+      <section className="relative grid items-center gap-8 overflow-x-clip rounded-3xl px-2 pb-14 pt-6 lg:grid-cols-[1.06fr_0.94fr] lg:gap-4 lg:pb-20 lg:pt-8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 rounded-3xl opacity-90 dark:opacity-100"
+          style={{
+            background:
+              "radial-gradient(62% 72% at 78% 48%, rgba(245, 158, 11, 0.14), rgba(147, 51, 234, 0.08) 54%, transparent 80%)",
+          }}
+        />
         <motion.div
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45 }}
-          className="space-y-6"
+          className="min-w-0 space-y-6"
         >
           <Badge className="px-3 py-1 text-[11px] uppercase tracking-[0.14em]">
             <Sparkles className="h-3 w-3" />
@@ -247,7 +255,7 @@ export default function HomePage() {
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.55, delay: 0.08 }}
-          className="w-full"
+          className="min-w-0 w-full"
         >
           <GenieHero3D />
         </motion.div>
