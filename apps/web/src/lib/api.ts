@@ -53,7 +53,13 @@ export async function apiRequest<T>(
     _retried?: boolean;
   } = {},
 ): Promise<T> {
-  const url = new URL(`${WEB_PUBLIC_ENV.apiBaseUrl}${path}`);
+  const rawUrl = `${WEB_PUBLIC_ENV.apiBaseUrl}${path}`;
+  const url = /^https?:\/\//i.test(rawUrl)
+    ? new URL(rawUrl)
+    : new URL(
+        rawUrl,
+        typeof window !== "undefined" ? window.location.origin : "http://localhost:4000",
+      );
   if (options.query) {
     for (const [k, v] of Object.entries(options.query)) {
       if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
