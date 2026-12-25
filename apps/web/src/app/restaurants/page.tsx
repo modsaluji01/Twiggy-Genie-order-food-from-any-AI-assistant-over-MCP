@@ -16,6 +16,7 @@ import { SUPPORTED_ALLERGENS, SUPPORTED_CITIES } from "@/lib/utils";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
+import { useAuth } from "@/components/providers";
 import { TiltCard } from "@/components/TiltCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ const CUISINES = [
 
 function ExploreFoodContent() {
   const searchParams = useSearchParams();
+  const { user } = useAuth();
   const [tab, setTab] = useState<"restaurants" | "dishes">(
     searchParams.get("tab") === "dishes" || searchParams.get("minProtein") || searchParams.get("maxCalories")
       ? "dishes"
@@ -45,6 +47,16 @@ function ExploreFoodContent() {
   // Shared search/filters
   const [q, setQ] = useState(searchParams.get("q") ?? "");
   const [city, setCity] = useState(searchParams.get("city") ?? "");
+  const [cityInitializedForUser, setCityInitializedForUser] = useState(
+    Boolean(searchParams.get("city")),
+  );
+
+  useEffect(() => {
+    if (user && !cityInitializedForUser) {
+      setCity(user.city);
+      setCityInitializedForUser(true);
+    }
+  }, [user, cityInitializedForUser]);
   const [cuisine, setCuisine] = useState(searchParams.get("cuisine") ?? "");
   const [minRating, setMinRating] = useState(searchParams.get("minRating") ?? "");
   const [openOnly, setOpenOnly] = useState(searchParams.get("isOpen") === "true");
@@ -195,6 +207,15 @@ function ExploreFoodContent() {
               verified catalog {tab === "restaurants" ? "restaurants" : "dishes"}.
               {tab === "dishes" ? " Protein & calorie values are recipe-based estimates." : ""}
             </p>
+            {user ? (
+              <p className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 text-xs text-lime-accent">
+                <MapPin className="h-3.5 w-3.5" />
+                Orders locked to your profile city: <strong>{user.city}</strong>
+                <Link href="/profile" className="ml-1 underline opacity-80 hover:opacity-100">
+                  Change city
+                </Link>
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -472,19 +493,28 @@ function ExploreFoodContent() {
                     r.description,
                     scanUntrustedText(r.description),
                   );
+                  const otherCity = Boolean(
+                    user && user.city.trim().toLowerCase() !== r.city.trim().toLowerCase(),
+                  );
                   return (
                   <Link key={r.id} href={`/restaurants/${r.externalId}`} className="group block h-full">
                     <TiltCard maxTiltDeg={5} className="h-full">
-                      <Card className="flex h-full flex-col overflow-hidden transition-colors group-hover:border-lime-accent/50">
+                      <Card
+                        className={`flex h-full flex-col overflow-hidden transition-colors group-hover:border-lime-accent/50 ${
+                          otherCity ? "border-amber-500/35" : ""
+                        }`}
+                      >
                         <div className="relative h-32 w-full overflow-hidden bg-surface-hover">
                           <CuisineImage cuisine={r.cuisine} seedKey={r.externalId} />
                           <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-transparent" />
-                          <Badge
-                            variant={r.isOpen ? "success" : "danger"}
-                            className="absolute right-3 top-3"
-                          >
-                            {r.isOpen ? "Open" : "Closed"}
-                          </Badge>
+                          <div className="absolute right-3 top-3 flex items-center gap-1.5">
+                            {otherCity ? (
+                              <Badge variant="warning">View only</Badge>
+                            ) : null}
+                            <Badge variant={r.isOpen ? "success" : "danger"}>
+                              {r.isOpen ? "Open" : "Closed"}
+                            </Badge>
+                          </div>
                         </div>
                         <CardContent className="flex flex-1 flex-col p-5">
                           <p className="font-mono text-[11px] text-muted">{r.externalId}</p>

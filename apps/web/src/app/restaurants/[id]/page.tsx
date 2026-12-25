@@ -9,6 +9,7 @@ import { apiRequest, type DishView, type MenuResponse, type RestaurantView } fro
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
+import { useAuth } from "@/components/providers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function RestaurantDetailPage() {
   const params = useParams<{ id: string }>();
   const id = params.id;
+  const { user } = useAuth();
 
   const [restaurant, setRestaurant] = useState<RestaurantView | null>(null);
   const [dishes, setDishes] = useState<DishView[]>([]);
@@ -122,6 +124,25 @@ export default function RestaurantDetailPage() {
                   {restaurant.isOpen ? "Accepting orders" : "Currently closed"}
                 </Badge>
               </div>
+              {user && user.city.trim().toLowerCase() !== restaurant.city.trim().toLowerCase() ? (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-300">
+                  <div className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      <strong>Delivery city mismatch:</strong> Your profile city is{" "}
+                      <strong>{user.city}</strong>, while {restaurant.name} is in{" "}
+                      <strong>{restaurant.city}</strong>. Orders are locked to your profile city
+                      and cannot cross cities.
+                    </span>
+                  </div>
+                  <Link href="/profile">
+                    <Button size="sm" variant="secondary">
+                      Update city in Profile
+                    </Button>
+                  </Link>
+                </div>
+              ) : null}
+
               {(() => {
                 const scan = isolateUntrustedText(
                   restaurant.description,

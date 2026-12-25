@@ -18,6 +18,7 @@ import { CITY_CENTROIDS, calculateEta } from "./eta.js";
 import { calculateCharges } from "./pricing.js";
 import { findDishRow } from "./repository.js";
 import {
+  checkCityMatchPolicy,
   checkDishRowSafety,
   checkOrderBudgetDecision,
   loadTrustShieldProfile,
@@ -368,8 +369,19 @@ export async function addGroupOrderItem(
         );
       }
 
-      // Enforce THIS participant's TrustShield diet & allergen policy!
+      // Enforce THIS participant's TrustShield city, diet & allergen policy!
       const memberProfile = await loadTrustShieldProfile(tx, userId);
+      const cityCheck = checkCityMatchPolicy(memberProfile.city, rest.city, rest.name);
+      if (!cityCheck.allowed) {
+        pendingAudits.push({
+          userId,
+          action: "security.city_mismatch_blocked",
+          resourceType: "group_order_item",
+          resourceId: dish.external_id,
+          metadata: { groupId, ...cityCheck.details },
+        });
+        throw new HttpError(422, cityCheck.code ?? "CITY_MISMATCH", cityCheck.reason ?? "Cross-city ordering is not allowed.");
+      }
       const safety = checkDishRowSafety(memberProfile, dish);
       if (!safety.allowed) {
         pendingAudits.push({

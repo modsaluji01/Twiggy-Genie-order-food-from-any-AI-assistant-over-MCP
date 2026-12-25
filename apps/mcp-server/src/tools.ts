@@ -73,6 +73,7 @@ const DishOutputSchema = z.object({
   restaurantId: z.string(),
   restaurantExternalId: z.string(),
   restaurantName: z.string(),
+  restaurantCity: z.string().optional(),
   restaurantIsOpen: z.boolean(),
   name: z.string(),
   vegType: z.enum(["veg", "egg", "nonveg"]),

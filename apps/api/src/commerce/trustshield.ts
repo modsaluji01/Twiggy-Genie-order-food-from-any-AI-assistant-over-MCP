@@ -14,6 +14,7 @@ import { HttpError } from "./errors.js";
 export interface TrustShieldProfile {
   diet: Diet;
   allergens: string[];
+  city: string;
   budget: number;
 }
 
@@ -31,7 +32,7 @@ export async function loadTrustShieldProfile(
   userId: string,
 ): Promise<TrustShieldProfile> {
   const res = await executor.query<UserProfileRow>(
-    `SELECT diet, allergens, default_budget FROM user_profiles WHERE user_id = $1 LIMIT 1`,
+    `SELECT diet, allergens, city, default_budget FROM user_profiles WHERE user_id = $1 LIMIT 1`,
     [userId],
   );
   const row = res.rows[0];
@@ -41,8 +42,39 @@ export async function loadTrustShieldProfile(
   return {
     diet: row.diet,
     allergens: Array.isArray(row.allergens) ? row.allergens : [],
+    city: row.city.trim(),
     budget: Number(row.default_budget),
   };
+}
+
+/**
+ * Enforce strict city matching between the authenticated user's profile city
+ * and the restaurant's city so orders cannot cross cities.
+ */
+export function checkCityMatchPolicy(
+  userCity: string,
+  restaurantCity: string,
+  restaurantName: string,
+): { allowed: boolean; code?: string; reason?: string; details?: Record<string, unknown> } {
+  const normalizedUserCity = userCity.trim().toLowerCase();
+  const normalizedRestCity = restaurantCity.trim().toLowerCase();
+  if (!normalizedUserCity || !normalizedRestCity) {
+    return {
+      allowed: false,
+      code: "CITY_MISMATCH",
+      reason: "City information is missing. Verify your profile city before ordering.",
+      details: { userCity, restaurantCity, restaurantName },
+    };
+  }
+  if (normalizedUserCity !== normalizedRestCity) {
+    return {
+      allowed: false,
+      code: "CITY_MISMATCH",
+      reason: `You can only order from restaurants in ${userCity} (your profile city). ${restaurantName} is in ${restaurantCity}. Update your delivery city in Profile to order there.`,
+      details: { userCity, restaurantCity, restaurantName },
+    };
+  }
+  return { allowed: true };
 }
 
 export function checkDishRowSafety(

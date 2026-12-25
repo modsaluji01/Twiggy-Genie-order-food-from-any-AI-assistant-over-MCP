@@ -498,6 +498,7 @@ export interface DishView {
   restaurantId: string;
   restaurantExternalId: string;
   restaurantName: string;
+  restaurantCity?: string;
   restaurantIsOpen: boolean;
   name: string;
   vegType: DishVegType;

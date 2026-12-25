@@ -616,4 +616,115 @@ describe("Phase 3: Commerce engine, ETA, cart, orders & lifecycle", () => {
     });
     assert.equal(duplicate.statusCode, 409);
   });
+
+  it("enforces strict user-city ordering and blocks cross-city cart, preview, and placement", async () => {
+    // Provision a fresh Mumbai user
+    const mumRes = await app.inject({
+      method: "POST",
+      url: "/api/eval/token",
+      payload: { diet: "nonveg", allergens: [], city: "Mumbai", budget: 2000 },
+    });
+    assert.equal(mumRes.statusCode, 201);
+    const mumToken = mumRes.json().token as string;
+
+    // Look up a Bengaluru dish (R001) and a Mumbai dish (R002)
+    const blrDishRes = await db.query<{ external_id: string }>(
+      `
+      SELECT d.external_id FROM dishes d
+      INNER JOIN restaurants r ON r.id = d.restaurant_id
+      WHERE r.external_id = 'R001'
+      ORDER BY d.price ASC LIMIT 1
+      `,
+    );
+    const blrDishId = blrDishRes.rows[0]?.external_id ?? "";
+    const mumDishId = otherRestaurantDishId; // R002 (Mumbai)
+
+    // 1. Mumbai user trying to add a Bengaluru dish must be blocked with 422 CITY_MISMATCH
+    const crossAdd = await app.inject({
+      method: "POST",
+      url: "/api/cart/items",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { dishId: blrDishId, quantity: 1 },
+    });
+    assert.equal(crossAdd.statusCode, 422);
+    assert.equal(crossAdd.json().error, "CITY_MISMATCH");
+
+    // Verify durable audit log recorded the block
+    const auditRes = await db.query<{ action: string }>(
+      `SELECT action FROM audit_logs WHERE action = 'security.city_mismatch_blocked' LIMIT 1`,
+    );
+    assert.equal(auditRes.rows.length, 1);
+
+    // 2. Mumbai user can order normally from a Mumbai restaurant (R002)
+    const okAdd = await app.inject({
+      method: "POST",
+      url: "/api/cart/items",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { dishId: mumDishId, quantity: 1 },
+    });
+    assert.equal(okAdd.statusCode, 201);
+
+    const previewOk = await app.inject({
+      method: "POST",
+      url: "/api/orders/preview",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: {},
+    });
+    assert.equal(previewOk.statusCode, 201);
+    const confirmationId = previewOk.json().preview.confirmationId as string;
+
+    // 3. Changing user city to Bengaluru after preview must block confirmation with 422 CITY_MISMATCH
+    const patchBlr = await app.inject({
+      method: "PATCH",
+      url: "/api/profile",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { city: "Bengaluru" },
+    });
+    assert.equal(patchBlr.statusCode, 200);
+
+    const blockedConfirm = await app.inject({
+      method: "POST",
+      url: "/api/orders/confirm",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { confirmationId },
+    });
+    assert.equal(blockedConfirm.statusCode, 422);
+    assert.equal(blockedConfirm.json().error, "CITY_MISMATCH");
+
+    // 4. Re-preview while holding a Mumbai cart as a Bengaluru user is also blocked
+    const blockedPreview = await app.inject({
+      method: "POST",
+      url: "/api/orders/preview",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: {},
+    });
+    assert.equal(blockedPreview.statusCode, 422);
+    assert.equal(blockedPreview.json().error, "CITY_MISMATCH");
+
+    // 5. After switching back to Mumbai, placing the Mumbai order succeeds,
+    // and ordering from Bengaluru afterward is still blocked
+    await app.inject({
+      method: "PATCH",
+      url: "/api/profile",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { city: "Mumbai" },
+    });
+    const orderOk = await app.inject({
+      method: "POST",
+      url: "/api/orders",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { confirmationId },
+    });
+    assert.equal(orderOk.statusCode, 201);
+    assert.equal(orderOk.json().order.restaurant.city, "Mumbai");
+
+    const secondOrderBlr = await app.inject({
+      method: "POST",
+      url: "/api/cart/items",
+      headers: { authorization: `Bearer ${mumToken}` },
+      payload: { dishId: blrDishId, quantity: 1 },
+    });
+    assert.equal(secondOrderBlr.statusCode, 422);
+    assert.equal(secondOrderBlr.json().error, "CITY_MISMATCH");
+  });
 });

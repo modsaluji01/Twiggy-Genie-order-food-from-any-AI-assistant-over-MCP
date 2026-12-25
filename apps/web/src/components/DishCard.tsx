@@ -29,6 +29,12 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
   const { addDish, addingDishId, setDrawerOpen } = useCart();
   const { flyToCart } = useOrderEffects();
 
+  const cityMismatch = Boolean(
+    user &&
+      dish.restaurantCity &&
+      user.city.trim().toLowerCase() !== dish.restaurantCity.trim().toLowerCase(),
+  );
+
   const safety = user
     ? evaluateDishSafety(
         { diet: user.diet, allergens: user.allergens },
@@ -40,6 +46,12 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
         },
       )
     : { allowed: true, reason: null };
+
+  const blockedReason = cityMismatch
+    ? `Orders locked to ${user?.city}. This dish is in ${dish.restaurantCity}.`
+    : !safety.allowed
+      ? safety.reason
+      : null;
 
   const nutrition = dish.nutrition;
 
@@ -60,7 +72,7 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
     <TiltCard maxTiltDeg={5} className="h-full">
       <Card
         className={`group flex h-full flex-col overflow-hidden transition-all duration-200 hover:border-lime-accent/50 hover:shadow-[0_18px_40px_rgba(0,0,0,0.42)] ${
-          !safety.allowed ? "border-red-500/35 opacity-85" : ""
+          !safety.allowed ? "border-red-500/35 opacity-85" : cityMismatch ? "border-amber-500/35 opacity-90" : ""
         }`}
       >
         <Link href={`/dishes/${dish.externalId}`} className="block overflow-hidden">
@@ -80,6 +92,7 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
                 className="block truncate text-[11px] font-medium text-muted hover:text-lime-accent"
               >
                 {dish.restaurantName}
+                {dish.restaurantCity ? ` · ${dish.restaurantCity}` : ""}
               </Link>
               <Link href={`/dishes/${dish.externalId}`}>
                 <h3 className="mt-0.5 line-clamp-1 text-base font-semibold leading-snug hover:text-lime-accent">
@@ -131,8 +144,14 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
             </div>
           ) : null}
 
-          {!safety.allowed ? (
-            <p className="line-clamp-2 text-[11px] text-red-400">{safety.reason}</p>
+          {blockedReason ? (
+            <p
+              className={`line-clamp-2 text-[11px] ${
+                cityMismatch && safety.allowed ? "text-amber-400" : "text-red-400"
+              }`}
+            >
+              {blockedReason}
+            </p>
           ) : null}
 
           <div className="mt-auto flex items-center gap-2 pt-2">
@@ -148,6 +167,7 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
                 disabled={
                   !dish.available ||
                   !safety.allowed ||
+                  cityMismatch ||
                   addingDishId === dish.externalId
                 }
                 onClick={(e) => void handleAdd(e)}
@@ -155,11 +175,13 @@ export function DishCard({ dish, onAdded }: DishCardProps) {
                 <Plus className="h-3.5 w-3.5" />
                 {!safety.allowed
                   ? "Blocked"
-                  : !dish.available
-                    ? "Closed"
-                    : addingDishId === dish.externalId
-                      ? "Adding..."
-                      : "Add"}
+                  : cityMismatch
+                    ? "Other city"
+                    : !dish.available
+                      ? "Closed"
+                      : addingDishId === dish.externalId
+                        ? "Adding..."
+                        : "Add"}
               </Button>
             </motion.div>
           </div>

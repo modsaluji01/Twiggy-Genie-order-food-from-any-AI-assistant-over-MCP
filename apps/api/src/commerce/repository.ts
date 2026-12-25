@@ -34,6 +34,7 @@ import {
 import { generateOpaqueToken, hashToken } from "../auth/crypto.js";
 import {
   TRUSTSHIELD_HIGH_VALUE_THRESHOLD_INR,
+  checkCityMatchPolicy,
   checkDishRowSafety,
   checkOrderBudgetDecision,
   mapPolicyDecisionToHttpError,
@@ -123,6 +124,7 @@ function mapDish(row: JoinedDishRow, userLat?: number, userLng?: number): DishVi
     restaurantId: row.restaurant_id,
     restaurantExternalId: row.restaurant_external_id,
     restaurantName: row.restaurant_name,
+    ...(row.restaurant_city ? { restaurantCity: row.restaurant_city } : {}),
     restaurantIsOpen: row.restaurant_is_open,
     name: row.name,
     vegType: row.veg_type,
@@ -268,6 +270,7 @@ export async function getDishDetail(
     restaurant_external_id: rest.external_id,
     restaurant_name: rest.name,
     restaurant_is_open: rest.is_open,
+    restaurant_city: rest.city,
   });
   const eta = calculateEta({
     restaurantLat: Number(rest.lat),
@@ -673,6 +676,23 @@ export async function addCartItem(
         );
       }
 
+      // Enforce strict user-profile city boundary (no cross-city ordering)
+      const cityCheck = checkCityMatchPolicy(shieldProfile.city, restaurant.city, restaurant.name);
+      if (!cityCheck.allowed) {
+        pendingAudit = {
+          userId,
+          action: "security.city_mismatch_blocked",
+          resourceType: "cart_item",
+          resourceId: dish.external_id,
+          metadata: { stage: "add_to_cart", ...cityCheck.details },
+        };
+        throw new HttpError(
+          422,
+          cityCheck.code ?? "CITY_MISMATCH",
+          cityCheck.reason ?? "Cross-city ordering is not allowed.",
+        );
+      }
+
       // TrustShield projected subtotal budget check
       const existingLine = existingItemsRes.rows.find((row) => row.dish_id === dish.id);
       const projectedSubtotal =
@@ -1018,8 +1038,24 @@ export async function placeOrderFromCart(
     }));
     const charges = calculateCharges(chargeItems, eta.distanceKm);
 
-    // TrustShield re-check (diet, allergen, budget, high-value > ₹2,000) at direct order placement
+    // TrustShield re-check (city, diet, allergen, budget, high-value > ₹2,000) at direct order placement
     const shieldProfile = await loadTrustShieldProfile(tx, userId);
+    const cityCheck = checkCityMatchPolicy(shieldProfile.city, restaurant.city, restaurant.name);
+    if (!cityCheck.allowed) {
+      pendingAudits.push({
+        userId,
+        action: "security.city_mismatch_blocked",
+        resourceType: "order",
+        resourceId: restaurant.external_id,
+        metadata: { stage: "place_order_direct", ...cityCheck.details },
+        ipAddress: ipAddress ?? null,
+      });
+      throw new HttpError(
+        422,
+        cityCheck.code ?? "CITY_MISMATCH",
+        cityCheck.reason ?? "Cross-city ordering is not allowed.",
+      );
+    }
     for (const row of itemsRes.rows) {
       const safety = checkDishRowSafety(shieldProfile, {
         id: row.dish_id,
@@ -1545,8 +1581,24 @@ export async function previewOrderFromCart(
 
     const charges = calculateCharges(items, eta.distanceKm);
 
-    // TrustShield validation at order preview
+    // TrustShield validation at order preview (city, diet, allergen, budget)
     const shieldProfile = await loadTrustShieldProfile(tx, userId);
+    const previewCityCheck = checkCityMatchPolicy(shieldProfile.city, restaurant.city, restaurant.name);
+    if (!previewCityCheck.allowed) {
+      pendingAudits.push({
+        userId,
+        action: "security.city_mismatch_blocked",
+        resourceType: "order_preview",
+        resourceId: restaurant.external_id,
+        metadata: { stage: "preview_order", ...previewCityCheck.details },
+        ipAddress: options.ipAddress ?? null,
+      });
+      throw new HttpError(
+        422,
+        previewCityCheck.code ?? "CITY_MISMATCH",
+        previewCityCheck.reason ?? "Cross-city ordering is not allowed.",
+      );
+    }
     for (const row of itemsRes.rows) {
       const safety = checkDishRowSafety(shieldProfile, {
         id: row.dish_id,
@@ -1888,8 +1940,27 @@ export async function confirmOrderFromPreview(
         };
       }
 
-      // TrustShield final re-check at order placement (diet, allergen, budget, > ₹2,000 approval)
+      // TrustShield final re-check at order placement (city, diet, allergen, budget, > ₹2,000 approval)
       const shieldProfile = await loadTrustShieldProfile(tx, userId);
+      const finalCityCheck = checkCityMatchPolicy(shieldProfile.city, restaurant.city, restaurant.name);
+      if (!finalCityCheck.allowed) {
+        await writeAuditLog(tx, {
+          userId,
+          action: "security.city_mismatch_blocked",
+          resourceType: "order_confirmation",
+          resourceId: confirmation.id,
+          metadata: { stage: "place_order", ...finalCityCheck.details },
+          ipAddress: ipAddress ?? null,
+        });
+        return {
+          kind: "error",
+          error: new HttpError(
+            422,
+            finalCityCheck.code ?? "CITY_MISMATCH",
+            finalCityCheck.reason ?? "Cross-city ordering is not allowed.",
+          ),
+        };
+      }
       for (const row of itemsRes.rows) {
         const safety = checkDishRowSafety(shieldProfile, {
           id: row.dish_id,
