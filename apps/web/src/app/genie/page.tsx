@@ -42,10 +42,7 @@ import { useOrderEffects } from "@/components/OrderEffectsProvider";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
-import {
-  derivePickupCode,
-  useOrderCountdown,
-} from "@/components/OrderPickupQrPanel";
+import { useOrderCountdown } from "@/components/OrderPickupQrPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -113,53 +110,17 @@ function prepareTextForSpeech(text: string, lang: "en-IN" | "hi-IN"): string {
 function ChatLiveOrderCard({
   order,
   sending,
-  token,
-  onOrderUpdated,
   onCancelInChat,
-  pushToast,
 }: {
   order: OrderView;
   sending: boolean;
-  token: string | null;
-  onOrderUpdated: (updated: OrderView) => void;
+  token?: string | null;
+  onOrderUpdated?: (updated: OrderView) => void;
   onCancelInChat: (orderId: string) => void;
-  pushToast: (t: { tone: "success" | "error" | "info"; title: string; description?: string }) => void;
+  pushToast?: (t: { tone: "success" | "error" | "info"; title: string; description?: string }) => void;
 }) {
   const countdown = useOrderCountdown(order);
-  const pickupCode = derivePickupCode(order.id);
-  const [scanning, setScanning] = useState(false);
-
-  const canScan =
-    order.status === "PLACED" ||
-    order.status === "ACCEPTED" ||
-    order.status === "PREPARING";
   const isLive = order.status !== "DELIVERED" && order.status !== "CANCELLED";
-
-  const handleScanQr = async () => {
-    if (!token || scanning) return;
-    setScanning(true);
-    try {
-      const res = await apiRequest<{ order: OrderView }>(`/api/orders/${order.id}/scan-dispatch`, {
-        method: "POST",
-        token,
-        body: { pickupCode },
-      });
-      onOrderUpdated(res.order);
-      pushToast({
-        tone: "success",
-        title: "QR Verified — Rider nikal gaya!",
-        description: `${pickupCode} scanned. Live countdown running.`,
-      });
-    } catch (err) {
-      pushToast({
-        tone: "error",
-        title: "Scan failed",
-        description: err instanceof Error ? err.message : "Could not dispatch order.",
-      });
-    } finally {
-      setScanning(false);
-    }
-  };
 
   return (
     <Card className="w-full max-w-md border-lime-accent/45 bg-lime-soft/60 shadow-lg">
@@ -168,7 +129,7 @@ function ChatLiveOrderCard({
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-lime-accent">
               <PackageCheck className="h-3.5 w-3.5" />
-              {order.status === "OUT_FOR_DELIVERY" ? "Rider Nikal Gaya" : "Order Update"}
+              Order Update
               {isLive ? (
                 <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -179,9 +140,7 @@ function ChatLiveOrderCard({
             <p className="mt-1 truncate text-sm font-semibold text-foreground">
               {order.restaurant.name}
             </p>
-            <p className="font-mono text-[10px] text-muted">
-              Pickup Code: <span className="text-lime-accent">{pickupCode}</span>
-            </p>
+            <p className="text-[11px] text-muted">{order.restaurant.city}</p>
           </div>
 
           <div className="text-right">
@@ -218,18 +177,8 @@ function ChatLiveOrderCard({
 
         <div className="flex flex-wrap gap-2">
           <Link href={`/orders/${order.id}`}>
-            <Button size="sm">Track Full Map →</Button>
+            <Button size="sm">Track Order →</Button>
           </Link>
-          {canScan ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={scanning}
-              onClick={() => void handleScanQr()}
-            >
-              {scanning ? "Scanning..." : "Scan QR · Rider Nikal Gaya"}
-            </Button>
-          ) : null}
           {order.status === "PLACED" || order.status === "ACCEPTED" ? (
             <Button
               variant="danger"

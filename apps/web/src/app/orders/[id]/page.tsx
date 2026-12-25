@@ -9,12 +9,42 @@ import { apiRequest, subscribeOrderStream, type OrderView } from "@/lib/api";
 import { ORDER_LIFECYCLE, cn, formatInr } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
-import { OrderPickupQrPanel } from "@/components/OrderPickupQrPanel";
 import { OrderRouteTracker } from "@/components/OrderRouteTracker";
+import { useOrderCountdown } from "@/components/OrderPickupQrPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+
+function LiveEtaCountdownPill({ order }: { order: OrderView }) {
+  const countdown = useOrderCountdown(order);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/70 px-4 py-3">
+      <div className="flex items-center gap-2.5 text-sm">
+        <Clock className="h-4 w-4 shrink-0 text-lime-accent" />
+        <div>
+          <p className="font-medium text-foreground">
+            {order.status === "DELIVERED"
+              ? "Your order has arrived"
+              : order.status === "CANCELLED"
+                ? "Order cancelled"
+                : "Estimated arrival"}
+          </p>
+          <p className="text-xs text-muted">
+            {order.etaMinutes ? `Total ETA ${order.etaMinutes} min` : "Live status updates"}
+            {order.deliveryDistanceKm ? ` · ${order.deliveryDistanceKm} km` : ""}
+          </p>
+        </div>
+      </div>
+      <div className="text-right">
+        <p className="font-mono text-xl font-bold leading-none text-lime-accent">
+          {countdown.label}
+        </p>
+        <p className="mt-0.5 text-[11px] text-muted">{countdown.sub}</p>
+      </div>
+    </div>
+  );
+}
 
 export default function OrderTrackingPage() {
   const params = useParams<{ id: string }>();
@@ -76,32 +106,6 @@ export default function OrderTrackingPage() {
         tone: "error",
         title: "Cannot advance",
         description: err instanceof Error ? err.message : "Transition rejected.",
-      });
-    } finally {
-      setActing(false);
-    }
-  };
-
-  const handleScanDispatch = async (pickupCode: string) => {
-    if (!token || !order) return;
-    setActing(true);
-    try {
-      const res = await apiRequest<{ order: OrderView }>(`/api/orders/${order.id}/scan-dispatch`, {
-        method: "POST",
-        token,
-        body: { pickupCode },
-      });
-      setOrder(res.order);
-      pushToast({
-        tone: "success",
-        title: "QR Scanned — Rider nikal gaya!",
-        description: `Verified ${pickupCode}. Live ETA countdown updated.`,
-      });
-    } catch (err) {
-      pushToast({
-        tone: "error",
-        title: "QR verification failed",
-        description: err instanceof Error ? err.message : "Invalid pickup code.",
       });
     } finally {
       setActing(false);
@@ -235,13 +239,8 @@ export default function OrderTrackingPage() {
                   distanceKm={order.deliveryDistanceKm}
                 />
 
-                {/* Real pickup QR verification + ticking MM:SS countdown + simulated courier */}
-                <OrderPickupQrPanel
-                  order={order}
-                  busy={acting}
-                  onScanDispatch={handleScanDispatch}
-                  onMarkDelivered={handleAdvance}
-                />
+                {/* Customer-focused live ETA countdown (no rider/kitchen handover tools) */}
+                <LiveEtaCountdownPill order={order} />
 
                 {/* Lifecycle stepper */}
                 {order.status === "CANCELLED" ? (
@@ -291,15 +290,27 @@ export default function OrderTrackingPage() {
 
                 {/* Controlled simulator actions */}
                 {!isTerminal ? (
-                  <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                    <Button size="sm" onClick={() => void handleAdvance()} disabled={acting}>
-                      <FastForward className="h-4 w-4" /> Advance status (simulator)
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                    <div>
+                      {canCancel ? (
+                        <Button variant="danger" size="sm" onClick={() => void handleCancel()} disabled={acting}>
+                          <XCircle className="h-4 w-4" /> Cancel order
+                        </Button>
+                      ) : (
+                        <p className="text-xs text-muted">
+                          This order is already being prepared and can no longer be cancelled.
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs text-muted hover:text-foreground"
+                      onClick={() => void handleAdvance()}
+                      disabled={acting}
+                    >
+                      <FastForward className="h-3.5 w-3.5" /> Advance status (simulator)
                     </Button>
-                    {canCancel ? (
-                      <Button variant="danger" size="sm" onClick={() => void handleCancel()} disabled={acting}>
-                        <XCircle className="h-4 w-4" /> Cancel order
-                      </Button>
-                    ) : null}
                   </div>
                 ) : null}
               </CardContent>
@@ -307,14 +318,32 @@ export default function OrderTrackingPage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Card>
-                <CardHeader><CardTitle>Items & Charges</CardTitle></CardHeader>
+                <CardHeader><CardTitle>Items &amp; Price Breakdown</CardTitle></CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   {order.items.map((item) => (
-                    <div key={item.id} className="flex justify-between">
+                    <div key={item.id} className="flex justify-between gap-2">
                       <span>{item.quantity}× {item.dishName}</span>
                       <span className="font-medium">{formatInr(item.lineTotal)}</span>
                     </div>
                   ))}
+                  <div className="space-y-1 border-t border-border pt-2 text-xs text-muted">
+                    <div className="flex justify-between">
+                      <span>Subtotal</span>
+                      <span>{formatInr(order.charges.subtotal)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Delivery fee</span>
+                      <span>{formatInr(order.charges.deliveryFee)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Platform fee</span>
+                      <span>{formatInr(order.charges.platformFee)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Taxes</span>
+                      <span>{formatInr(order.charges.taxAmount)}</span>
+                    </div>
+                  </div>
                   <div className="flex justify-between border-t border-border pt-2 font-bold">
                     <span>Total</span>
                     <span>{formatInr(order.charges.totalAmount)}</span>
@@ -323,7 +352,7 @@ export default function OrderTrackingPage() {
               </Card>
 
               <Card>
-                <CardHeader><CardTitle>Event Timeline</CardTitle></CardHeader>
+                <CardHeader><CardTitle>Order Updates</CardTitle></CardHeader>
                 <CardContent className="space-y-3 text-xs">
                   {order.events.map((ev) => (
                     <div key={ev.id} className="flex items-start justify-between gap-2 border-l-2 border-lime-accent pl-3">

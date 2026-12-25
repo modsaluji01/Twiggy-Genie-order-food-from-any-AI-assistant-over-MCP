@@ -18,23 +18,23 @@ const STATUS_META: Record<
 > = {
   PLACED: {
     pct: 10,
-    headline: "Order received by kitchen",
+    headline: "Order received by restaurant",
     sub: "Waiting for restaurant confirmation",
   },
   ACCEPTED: {
     pct: 30,
-    headline: "Kitchen accepted your order",
-    sub: "Chef is reviewing every TrustShield rule",
+    headline: "Restaurant confirmed your order",
+    sub: "All TrustShield safety checks passed",
   },
   PREPARING: {
     pct: 55,
-    headline: "Sizzling hot in the kitchen",
-    sub: "Freshly cooking & sealing your order",
+    headline: "Preparing your order",
+    sub: "Freshly cooked and packed for you",
   },
   OUT_FOR_DELIVERY: {
     pct: 82,
-    headline: "Rider is on the way!",
-    sub: "Gliding along your fastest route",
+    headline: "On the way to your doorstep",
+    sub: "Your order has left the restaurant",
   },
   DELIVERED: {
     pct: 100,
