@@ -7,6 +7,7 @@ import { LogIn } from "lucide-react";
 import { apiRequest, type AuthResponse } from "@/lib/api";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
+import { PasswordStrengthInput } from "@/components/PasswordStrengthInput";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -67,22 +68,21 @@ export default function LoginPage() {
                   id="login-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="login-password">Password</Label>
-                <Input
-                  id="login-password"
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
+              <PasswordStrengthInput
+                id="login-password"
+                label="Password"
+                value={password}
+                onChange={setPassword}
+                placeholder="Enter your password"
+                autoComplete="current-password"
+              />
 
               <Button type="submit" className="w-full" size="lg" disabled={submitting}>
                 {submitting ? "Signing in..." : "Log in"}

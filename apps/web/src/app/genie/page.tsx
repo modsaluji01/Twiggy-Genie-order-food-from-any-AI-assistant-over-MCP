@@ -291,6 +291,7 @@ function GenieChatContent() {
   const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN">("en-IN");
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
@@ -579,7 +580,11 @@ function GenieChatContent() {
   }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = chatScrollRef.current;
+    if (!container) return;
+    if (messages.length === 0 && !streamingText && liveTraces.length === 0) return;
+    // Scroll only inside the chat pane so typing/streaming never drags the outer window down.
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [messages, streamingText, liveTraces]);
 
   // G3: Live SSE order tracking pushed directly into the latest active order card in chat
@@ -920,7 +925,7 @@ function GenieChatContent() {
             </div>
           ) : null}
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-5" aria-live="polite">
+          <div ref={chatScrollRef} className="flex-1 space-y-4 overflow-y-auto p-5" aria-live="polite">
             {messages.length === 0 && !sending ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 py-16 text-center">
                 <Sparkles className="h-10 w-10 text-lime-accent" />

@@ -1,12 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import {
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
   Menu,
   Moon,
+  Package,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -14,11 +18,19 @@ import {
   User,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useAuth, useCart, useTheme } from "./providers";
+import { cn, formatInr } from "@/lib/utils";
+import { useAuth, useCart, useTheme, useToast } from "./providers";
 import { useOrderEffects } from "./OrderEffectsProvider";
 import { LiveCartDrawer } from "./LiveCartDrawer";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+
+function getUserInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "TG";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}
 
 const NAV_LINKS = [
   { href: "/restaurants", label: "Discover" },
@@ -31,11 +43,46 @@ const NAV_LINKS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { theme, toggleTheme } = useTheme();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { cart, setDrawerOpen } = useCart();
+  const { pushToast } = useToast();
   const { cartPulseTick } = useOrderEffects();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setProfileMenuOpen(false);
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setProfileMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [profileMenuOpen]);
+
+  const handleHeaderLogout = async () => {
+    setProfileMenuOpen(false);
+    setMobileOpen(false);
+    await logout();
+    pushToast({ tone: "info", title: "Signed out", description: "Your session has been revoked." });
+    router.push("/login");
+  };
 
   const { scrollYProgress } = useScroll();
   const smoothScroll = useSpring(scrollYProgress, {
@@ -146,18 +193,121 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </motion.div>
 
             {user ? (
-              <div className="hidden items-center gap-1.5 sm:flex">
-                <Link href="/profile">
-                  <Button variant="ghost" size="sm">
-                    <User className="h-4 w-4" />
-                    <span className="max-w-[110px] truncate">{user.name}</span>
-                  </Button>
-                </Link>
-                <Link href="/security" aria-label="Security settings">
-                  <Button variant="ghost" size="icon">
-                    <ShieldCheck className="h-4 w-4" />
-                  </Button>
-                </Link>
+              <div ref={profileMenuRef} className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((prev) => !prev)}
+                  aria-expanded={profileMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Open profile menu"
+                  className={cn(
+                    "flex items-center gap-2 rounded-full border px-2 py-1 pr-2.5 text-sm font-medium transition-colors",
+                    profileMenuOpen
+                      ? "border-lime-accent/60 bg-lime-soft text-foreground"
+                      : "border-border bg-surface/80 text-foreground hover:border-lime-accent/40 hover:bg-surface-hover",
+                  )}
+                >
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-lime-accent text-[11px] font-bold text-lime-ink">
+                    {getUserInitials(user.name)}
+                  </span>
+                  <span className="max-w-[110px] truncate">{user.name}</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 text-muted transition-transform",
+                      profileMenuOpen && "rotate-180 text-lime-accent",
+                    )}
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {profileMenuOpen ? (
+                    <motion.div
+                      role="menu"
+                      aria-label="Account menu"
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                      transition={{ duration: 0.16 }}
+                      className="absolute right-0 mt-2 w-72 overflow-hidden rounded-lg border border-border bg-navy shadow-2xl backdrop-blur-xl"
+                    >
+                      <div className="border-b border-border bg-surface/60 p-4">
+                        <div className="flex items-center gap-3">
+                          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-lime-accent/50 bg-lime-soft text-sm font-bold text-lime-accent">
+                            {getUserInitials(user.name)}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              {user.name}
+                            </p>
+                            <p className="truncate text-xs text-muted">{user.email}</p>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          <Badge variant="success" className="text-[10px] capitalize">
+                            {user.diet}
+                          </Badge>
+                          <Badge variant="neutral" className="text-[10px]">
+                            {user.city}
+                          </Badge>
+                          <Badge variant="default" className="text-[10px]">
+                            {formatInr(user.budget)}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="p-1.5 text-sm">
+                        <Link
+                          href="/profile"
+                          role="menuitem"
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center gap-2.5 rounded-sm px-3 py-2 text-foreground hover:bg-surface-hover"
+                        >
+                          <User className="h-4 w-4 text-lime-accent" />
+                          <span>My Profile &amp; Preferences</span>
+                        </Link>
+                        <Link
+                          href="/dashboard"
+                          role="menuitem"
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center gap-2.5 rounded-sm px-3 py-2 text-foreground hover:bg-surface-hover"
+                        >
+                          <LayoutDashboard className="h-4 w-4 text-muted" />
+                          <span>Dashboard</span>
+                        </Link>
+                        <Link
+                          href="/orders"
+                          role="menuitem"
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center gap-2.5 rounded-sm px-3 py-2 text-foreground hover:bg-surface-hover"
+                        >
+                          <Package className="h-4 w-4 text-muted" />
+                          <span>My Orders</span>
+                        </Link>
+                        <Link
+                          href="/security"
+                          role="menuitem"
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center gap-2.5 rounded-sm px-3 py-2 text-foreground hover:bg-surface-hover"
+                        >
+                          <ShieldCheck className="h-4 w-4 text-muted" />
+                          <span>Security Settings</span>
+                        </Link>
+                      </div>
+
+                      <div className="border-t border-border p-1.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void handleHeaderLogout()}
+                          className="flex w-full items-center gap-2.5 rounded-sm px-3 py-2 text-sm font-medium text-red-400 hover:bg-red-500/10"
+                        >
+                          <LogOut className="h-4 w-4" />
+                          <span>Sign out</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             ) : (
               <div className="hidden items-center gap-2 sm:flex">
@@ -195,6 +345,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-label="Mobile navigation"
             >
               <div className="flex flex-col gap-1 p-4">
+                {user ? (
+                  <Link
+                    href="/profile"
+                    onClick={() => setMobileOpen(false)}
+                    className="mb-2 flex items-center gap-3 rounded-md border border-border bg-surface/70 p-3"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lime-accent text-xs font-bold text-lime-ink">
+                      {getUserInitials(user.name)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{user.name}</p>
+                      <p className="truncate text-xs text-muted">{user.email}</p>
+                    </div>
+                  </Link>
+                ) : null}
                 {NAV_LINKS.map((link) => (
                   <Link
                     key={link.href}
@@ -226,7 +391,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   Security Settings
                 </Link>
-                {!user ? (
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleHeaderLogout()}
+                    className="mt-2 flex items-center gap-2 rounded-sm border-t border-border px-3 pt-3 text-left text-sm font-medium text-red-400"
+                  >
+                    <LogOut className="h-4 w-4" /> Sign out
+                  </button>
+                ) : (
                   <div className="mt-2 flex gap-2 border-t border-border pt-3">
                     <Link href="/login" className="flex-1" onClick={() => setMobileOpen(false)}>
                       <Button variant="secondary" className="w-full">
@@ -237,7 +410,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <Button className="w-full">Sign up</Button>
                     </Link>
                   </div>
-                ) : null}
+                )}
               </div>
             </motion.nav>
           ) : null}

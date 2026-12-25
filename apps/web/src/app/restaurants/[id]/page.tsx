@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Clock, MapPin, Search, ShieldAlert, Star } from "lucide-react";
+import { ArrowLeft, Clock, Loader2, MapPin, Search, ShieldAlert, Star, X } from "lucide-react";
 import { isolateUntrustedText, scanUntrustedText } from "@twiggy/security";
 import { apiRequest, type DishView, type MenuResponse, type RestaurantView } from "@/lib/api";
 import { AppShell } from "@/components/AppShell";
@@ -25,31 +25,57 @@ export default function RestaurantDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [vegType, setVegType] = useState("");
   const [jainOnly, setJainOnly] = useState(false);
   const [maxPrice, setMaxPrice] = useState("");
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState("");
   const [maxSpice, setMaxSpice] = useState("");
+  const [fetching, setFetching] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    const timer = window.setTimeout(() => {
+      setDebouncedQ(q);
+      setDebouncedMaxPrice(maxPrice);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [q, maxPrice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasLoaded) setLoading(true);
+    setFetching(true);
     setError(null);
     apiRequest<MenuResponse>(`/api/restaurants/${encodeURIComponent(id)}/menu`, {
       query: {
-        q: q.trim() || undefined,
+        q: debouncedQ.trim() || undefined,
         vegType: vegType || undefined,
         jainFriendly: jainOnly ? true : undefined,
-        maxPrice: maxPrice || undefined,
+        maxPrice: debouncedMaxPrice || undefined,
         maxSpiceLevel: maxSpice || undefined,
         limit: 50,
       },
     })
       .then((res) => {
+        if (cancelled) return;
         setRestaurant(res.restaurant);
         setDishes(res.dishes);
+        setHasLoaded(true);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load menu."))
-      .finally(() => setLoading(false));
-  }, [id, q, vegType, jainOnly, maxPrice, maxSpice]);
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load menu.");
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+          setFetching(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, debouncedQ, vegType, jainOnly, debouncedMaxPrice, maxSpice]);
 
   return (
     <AppShell>
@@ -145,8 +171,21 @@ export default function RestaurantDetailPage() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search dishes..."
-                className="pl-9"
+                className="pl-9 pr-9"
               />
+              {q ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQ("");
+                    setDebouncedQ("");
+                  }}
+                  aria-label="Clear dish search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
             </div>
             <select
               value={vegType}
@@ -192,23 +231,35 @@ export default function RestaurantDetailPage() {
         </Card>
 
         {/* Menu Grid */}
-        {loading ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-28" />
-            ))}
-          </div>
-        ) : dishes.length === 0 ? (
-          <Card className="p-8 text-center text-sm text-muted">
-            No dishes match these filters.
-          </Card>
-        ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {dishes.map((dish) => (
-              <DishCard key={dish.id} dish={dish} />
-            ))}
-          </div>
-        )}
+        <div className="min-h-[280px]">
+          {fetching && hasLoaded ? (
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-lime-accent/35 bg-lime-soft px-3 py-1 text-xs font-medium text-lime-accent">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Updating menu...
+            </div>
+          ) : null}
+          {loading ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-28" />
+              ))}
+            </div>
+          ) : dishes.length === 0 ? (
+            <Card className="p-8 text-center text-sm text-muted">
+              No dishes match these filters.
+            </Card>
+          ) : (
+            <div
+              className={`grid gap-5 transition-opacity duration-150 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${
+                fetching ? "opacity-65" : "opacity-100"
+              }`}
+            >
+              {dishes.map((dish) => (
+                <DishCard key={dish.id} dish={dish} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </AppShell>
   );

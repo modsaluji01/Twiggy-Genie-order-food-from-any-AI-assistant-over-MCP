@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Clock, MapPin, Search, ShieldAlert, Star } from "lucide-react";
+import { Clock, Loader2, MapPin, Search, ShieldAlert, Star, X } from "lucide-react";
 import {
   apiRequest,
   type DishView,
@@ -16,7 +16,6 @@ import { SUPPORTED_ALLERGENS, SUPPORTED_CITIES } from "@/lib/utils";
 import { AppShell } from "@/components/AppShell";
 import { DishCard } from "@/components/DishCard";
 import { CuisineImage } from "@/components/FoodImage";
-import { ScrollReveal } from "@/components/MotionPrimitives";
 import { TiltCard } from "@/components/TiltCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,22 +60,39 @@ function ExploreFoodContent() {
   const [sortBy, setSortBy] = useState("rating");
 
   const [page, setPage] = useState(1);
+  const [debouncedQ, setDebouncedQ] = useState(searchParams.get("q") ?? "");
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState(searchParams.get("maxPrice") ?? "");
+  const [debouncedMinProtein, setDebouncedMinProtein] = useState(searchParams.get("minProtein") ?? "");
+  const [debouncedMaxCalories, setDebouncedMaxCalories] = useState(searchParams.get("maxCalories") ?? "");
   const [restaurants, setRestaurants] = useState<RestaurantView[]>([]);
   const [dishes, setDishes] = useState<DishView[]>([]);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQ(q);
+      setDebouncedMaxPrice(maxPrice);
+      setDebouncedMinProtein(minProtein);
+      setDebouncedMaxCalories(maxCalories);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [q, maxPrice, minProtein, maxCalories]);
+
+  useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    if (!hasLoaded) setLoading(true);
+    setFetching(true);
     setError(null);
 
     if (tab === "restaurants") {
       apiRequest<RestaurantListResponse>("/api/restaurants", {
         query: {
-          q: q.trim() || undefined,
+          q: debouncedQ.trim() || undefined,
           city: city || undefined,
           cuisine: cuisine || undefined,
           minRating: minRating || undefined,
@@ -90,23 +106,27 @@ function ExploreFoodContent() {
           setRestaurants(res.restaurants);
           setTotalPages(res.pagination.totalPages || 1);
           setTotal(res.pagination.total);
+          setHasLoaded(true);
         })
         .catch((err) => {
           if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load restaurants.");
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) {
+            setLoading(false);
+            setFetching(false);
+          }
         });
     } else {
       apiRequest<{ dishes: DishView[]; pagination: PaginationMeta }>("/api/dishes", {
         query: {
-          q: q.trim() || undefined,
+          q: debouncedQ.trim() || undefined,
           vegType: vegType || undefined,
           jainFriendly: jainOnly ? true : undefined,
-          maxPrice: maxPrice || undefined,
+          maxPrice: debouncedMaxPrice || undefined,
           maxSpiceLevel: maxSpice || undefined,
-          minProtein: minProtein || undefined,
-          maxCalories: maxCalories || undefined,
+          minProtein: debouncedMinProtein || undefined,
+          maxCalories: debouncedMaxCalories || undefined,
           excludeAllergens: excludeAllergens.length > 0 ? excludeAllergens.join(",") : undefined,
           sortBy,
           page,
@@ -118,12 +138,16 @@ function ExploreFoodContent() {
           setDishes(res.dishes);
           setTotalPages(res.pagination.totalPages || 1);
           setTotal(res.pagination.total);
+          setHasLoaded(true);
         })
         .catch((err) => {
           if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load dishes.");
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) {
+            setLoading(false);
+            setFetching(false);
+          }
         });
     }
 
@@ -132,17 +156,17 @@ function ExploreFoodContent() {
     };
   }, [
     tab,
-    q,
+    debouncedQ,
     city,
     cuisine,
     minRating,
     openOnly,
     vegType,
     jainOnly,
-    maxPrice,
+    debouncedMaxPrice,
     maxSpice,
-    minProtein,
-    maxCalories,
+    debouncedMinProtein,
+    debouncedMaxCalories,
     excludeAllergens,
     sortBy,
     page,
@@ -213,9 +237,23 @@ function ExploreFoodContent() {
                       ? "Search restaurant name or cuisine..."
                       : "Search dishes (e.g. Paneer, Dosa, Biryani)..."
                   }
-                  className="pl-9"
+                  className="pl-9 pr-9"
                   aria-label="Search food"
                 />
+                {q ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQ("");
+                      setDebouncedQ("");
+                      setPage(1);
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
               </div>
 
               {tab === "restaurants" ? (
@@ -399,103 +437,116 @@ function ExploreFoodContent() {
           </CardContent>
         </Card>
 
-        {error ? (
-          <Card className="border-red-500/40 bg-red-500/10 p-6 text-center text-sm text-red-400">
-            {error}
-          </Card>
-        ) : loading ? (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-64" />
-            ))}
-          </div>
-        ) : tab === "restaurants" ? (
-          restaurants.length === 0 ? (
+        <div className="relative min-h-[420px]">
+          {fetching && hasLoaded ? (
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-lime-accent/35 bg-lime-soft px-3 py-1 text-xs font-medium text-lime-accent">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Updating results...
+            </div>
+          ) : null}
+
+          {error ? (
+            <Card className="border-red-500/40 bg-red-500/10 p-6 text-center text-sm text-red-400">
+              {error}
+            </Card>
+          ) : loading ? (
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-64" />
+              ))}
+            </div>
+          ) : tab === "restaurants" ? (
+            restaurants.length === 0 ? (
+              <Card className="p-10 text-center">
+                <p className="text-base font-medium">No matching restaurants</p>
+                <p className="mt-1 text-sm text-muted">Try widening your city, cuisine, or rating filters.</p>
+              </Card>
+            ) : (
+              <div
+                className={`grid gap-5 transition-opacity duration-150 sm:grid-cols-2 lg:grid-cols-3 ${
+                  fetching ? "opacity-65" : "opacity-100"
+                }`}
+              >
+                {restaurants.map((r) => {
+                  const descScan = isolateUntrustedText(
+                    r.description,
+                    scanUntrustedText(r.description),
+                  );
+                  return (
+                  <Link key={r.id} href={`/restaurants/${r.externalId}`} className="group block h-full">
+                    <TiltCard maxTiltDeg={5} className="h-full">
+                      <Card className="flex h-full flex-col overflow-hidden transition-colors group-hover:border-lime-accent/50">
+                        <div className="relative h-32 w-full overflow-hidden bg-surface-hover">
+                          <CuisineImage cuisine={r.cuisine} seedKey={r.externalId} />
+                          <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-transparent" />
+                          <Badge
+                            variant={r.isOpen ? "success" : "danger"}
+                            className="absolute right-3 top-3"
+                          >
+                            {r.isOpen ? "Open" : "Closed"}
+                          </Badge>
+                        </div>
+                        <CardContent className="flex flex-1 flex-col p-5">
+                          <p className="font-mono text-[11px] text-muted">{r.externalId}</p>
+                          <h2 className="mt-0.5 text-lg font-semibold leading-snug">{r.name}</h2>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="h-3.5 w-3.5" /> {r.city}
+                            </span>
+                            <span>{r.cuisine}</span>
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                              <Star className="h-3.5 w-3.5 fill-lime-accent text-lime-accent" />
+                              {r.rating.toFixed(1)}
+                            </span>
+                          </div>
+
+                          <p className="mt-3 line-clamp-2 flex-1 text-xs leading-relaxed text-muted">
+                            {descScan.flagged
+                              ? "Description isolated by TrustShield (embedded prompt-injection detected)."
+                              : r.description}
+                          </p>
+
+                          <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-[11px] text-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> {r.openHours}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 ${
+                                descScan.flagged ? "font-medium text-amber-400" : ""
+                              }`}
+                            >
+                              <ShieldAlert className="h-3 w-3" />
+                              {descScan.flagged ? "Injection isolated" : "Untrusted data"}
+                            </span>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    </TiltCard>
+                  </Link>
+                  );
+                })}
+              </div>
+            )
+          ) : dishes.length === 0 ? (
             <Card className="p-10 text-center">
-              <p className="text-base font-medium">No matching restaurants</p>
-              <p className="mt-1 text-sm text-muted">Try widening your city, cuisine, or rating filters.</p>
+              <p className="text-base font-medium">No matching dishes</p>
+              <p className="mt-1 text-sm text-muted">
+                Try relaxing your protein, calorie, budget, or allergen filters.
+              </p>
             </Card>
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {restaurants.map((r, idx) => {
-                const descScan = isolateUntrustedText(
-                  r.description,
-                  scanUntrustedText(r.description),
-                );
-                return (
-                <ScrollReveal key={r.id} delay={(idx % 3) * 0.05} className="h-full">
-                <Link href={`/restaurants/${r.externalId}`} className="group block h-full">
-                  <TiltCard maxTiltDeg={5} className="h-full">
-                    <Card className="flex h-full flex-col overflow-hidden transition-colors group-hover:border-lime-accent/50">
-                      <div className="relative h-32 w-full overflow-hidden bg-surface-hover">
-                        <CuisineImage cuisine={r.cuisine} seedKey={r.externalId} />
-                        <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-transparent" />
-                        <Badge
-                          variant={r.isOpen ? "success" : "danger"}
-                          className="absolute right-3 top-3"
-                        >
-                          {r.isOpen ? "Open" : "Closed"}
-                        </Badge>
-                      </div>
-                      <CardContent className="flex flex-1 flex-col p-5">
-                        <p className="font-mono text-[11px] text-muted">{r.externalId}</p>
-                        <h2 className="mt-0.5 text-lg font-semibold leading-snug">{r.name}</h2>
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-muted">
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3.5 w-3.5" /> {r.city}
-                          </span>
-                          <span>{r.cuisine}</span>
-                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                            <Star className="h-3.5 w-3.5 fill-lime-accent text-lime-accent" />
-                            {r.rating.toFixed(1)}
-                          </span>
-                        </div>
-
-                        <p className="mt-3 line-clamp-2 flex-1 text-xs leading-relaxed text-muted">
-                          {descScan.flagged
-                            ? "Description isolated by TrustShield (embedded prompt-injection detected)."
-                            : r.description}
-                        </p>
-
-                        <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-[11px] text-muted">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3" /> {r.openHours}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 ${
-                              descScan.flagged ? "font-medium text-amber-400" : ""
-                            }`}
-                          >
-                            <ShieldAlert className="h-3 w-3" />
-                            {descScan.flagged ? "Injection isolated" : "Untrusted data"}
-                          </span>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </TiltCard>
-                </Link>
-                </ScrollReveal>
-                );
-              })}
+            <div
+              className={`grid gap-5 transition-opacity duration-150 sm:grid-cols-2 lg:grid-cols-4 ${
+                fetching ? "opacity-65" : "opacity-100"
+              }`}
+            >
+              {dishes.map((dish) => (
+                <DishCard key={dish.id} dish={dish} />
+              ))}
             </div>
-          )
-        ) : dishes.length === 0 ? (
-          <Card className="p-10 text-center">
-            <p className="text-base font-medium">No matching dishes</p>
-            <p className="mt-1 text-sm text-muted">
-              Try relaxing your protein, calorie, budget, or allergen filters.
-            </p>
-          </Card>
-        ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {dishes.map((dish, idx) => (
-              <ScrollReveal key={dish.id} delay={(idx % 4) * 0.04} className="h-full">
-                <DishCard dish={dish} />
-              </ScrollReveal>
-            ))}
-          </div>
-        )}
+          )}
+        </div>
 
         {totalPages > 1 ? (
           <div className="flex items-center justify-center gap-3 pt-2">

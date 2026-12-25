@@ -8,6 +8,10 @@ import { apiRequest, type AuthResponse } from "@/lib/api";
 import { SUPPORTED_ALLERGENS, SUPPORTED_CITIES, SUPPORTED_DIETS, cn } from "@/lib/utils";
 import { useAuth, useToast } from "@/components/providers";
 import { AppShell } from "@/components/AppShell";
+import {
+  PasswordStrengthInput,
+  evaluatePasswordStrength,
+} from "@/components/PasswordStrengthInput";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -38,8 +42,9 @@ export default function SignupPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    const strength = evaluatePasswordStrength(password);
+    if (!strength.isStrong) {
+      setError(`Choose a stronger password: include ${strength.missing.join(", ")}.`);
       return;
     }
     const numericBudget = Number(budget);
@@ -119,18 +124,19 @@ export default function SignupPage() {
                 </div>
               </div>
 
+              <PasswordStrengthInput
+                id="signup-password"
+                label="Password"
+                value={password}
+                onChange={setPassword}
+                placeholder="Create a strong password"
+                minLength={8}
+                autoComplete="new-password"
+                showStrength
+                showGenerator
+              />
+
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="signup-password">Password (min 8 chars)</Label>
-                  <Input
-                    id="signup-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="signup-city">City</Label>
                   <select
@@ -145,6 +151,18 @@ export default function SignupPage() {
                       </option>
                     ))}
                   </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="signup-budget">Default budget (INR)</Label>
+                  <Input
+                    id="signup-budget"
+                    type="number"
+                    min={50}
+                    max={100000}
+                    required
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                  />
                 </div>
               </div>
 
@@ -165,27 +183,14 @@ export default function SignupPage() {
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="signup-budget">Default budget (INR)</Label>
+                  <Label htmlFor="signup-address">Delivery address (optional)</Label>
                   <Input
-                    id="signup-budget"
-                    type="number"
-                    min={50}
-                    max={100000}
-                    required
-                    value={budget}
-                    onChange={(e) => setBudget(e.target.value)}
+                    id="signup-address"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="12 MG Road, Indiranagar"
                   />
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-address">Delivery address (optional)</Label>
-                <Input
-                  id="signup-address"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="12 MG Road, Indiranagar"
-                />
               </div>
 
               <fieldset className="space-y-2">
